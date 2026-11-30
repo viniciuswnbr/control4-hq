@@ -79,13 +79,59 @@ def normalize_text(value: str) -> str:
     return no_accents
 
 
-def matches_product(title: str, query: str, price: float, ref: float = 0.0) -> bool:
+def parse_exclude_keywords(raw_value) -> list[str]:
+    if not raw_value:
+        return []
+    if isinstance(raw_value, list):
+        return [normalize_text(str(x)).strip() for x in raw_value if str(x).strip()]
+    if isinstance(raw_value, str):
+        return [normalize_text(x).strip() for x in re.split(r"[,;|]", raw_value) if x.strip()]
+    return []
+
+
+def is_url_valid_for_product(url: str, query: str, exclude_keywords: list[str] | None = None) -> bool:
+    norm_url = normalize_text(re.sub(r"[-_/]+", " ", urllib.parse.unquote(url)))
+    norm_query = normalize_text(query)
+
+    if "integral" in norm_query:
+        for forbidden in ("semidesnatado", "semi desnatado", "semi-desnatado", "desnatado"):
+            if forbidden in norm_url:
+                return False
+
+    for kw in exclude_keywords or []:
+        if kw and kw not in norm_query and kw in norm_url:
+            return False
+    return True
+
+
+def matches_product(
+    title: str,
+    query: str,
+    price: float,
+    ref: float = 0.0,
+    exclude_keywords: list[str] | None = None,
+) -> bool:
     norm_title = normalize_text(title)
     norm_query = normalize_text(query)
 
     # 1. Trava de sanidade de preço (evita miniatura/preço por 100g/erro >75% OFF)
     if ref > 0 and price < ref * 0.25:
         return False
+
+    # 1b. Regra estrita para Leite Integral e Zero Lactose
+    if "integral" in norm_query:
+        for forbidden in ("semidesnatado", "semi desnatado", "semi-desnatado", "desnatado"):
+            if forbidden in norm_title:
+                return False
+
+    if "zero lactose" in norm_query:
+        if "zero lactose" not in norm_title and "sem lactose" not in norm_title:
+            return False
+
+    # 1c. Filtro negativo explícito do banco (exclude_keywords)
+    for kw in exclude_keywords or []:
+        if kw and kw not in norm_query and kw in norm_title:
+            return False
 
     # 2. Exclusões semânticas (ex: não aceitar "semidesnatado" ao buscar "integral")
     for head, blocked_words in EXCLUSIONS.items():
@@ -143,11 +189,14 @@ def extract_best_price_from_text(text: str) -> float | None:
 
 
 def pick_best_candidate(
-    candidates: list[tuple[str, float, str]], query: str, ref: float = 0.0
+    candidates: list[tuple[str, float, str]],
+    query: str,
+    ref: float = 0.0,
+    exclude_keywords: list[str] | None = None,
 ) -> tuple[float, str, str] | None:
     valid = []
     for title, price, link in candidates:
-        if matches_product(title, query, price, ref):
+        if matches_product(title, query, price, ref, exclude_keywords):
             valid.append((price, link, title))
     if not valid:
         return None
@@ -175,8 +224,14 @@ def infer_store_from_url(url: str) -> str | None:
     return None
 
 
-def scrape_exact_url(page, exact_url: str, ref: float = 0.0):
-    """Raspa diretamente a URL exata validada para eliminar ambiguidade de busca."""
+def scrape_exact_url(
+    page,
+    exact_url: str,
+    query: str,
+    ref: float = 0.0,
+    exclude_keywords: list[str] | None = None,
+):
+    """Raspa diretamente a URL exata validada, garantindo que o título respeita as regras semânticas."""
     try:
         page.goto(exact_url, timeout=15000, wait_until="domcontentloaded")
         page.wait_for_timeout(2000)
@@ -189,19 +244,20 @@ def scrape_exact_url(page, exact_url: str, ref: float = 0.0):
             const priceText = (priceEl?.innerText || document.body?.innerText || '').slice(0, 1500);
             return { title, priceText };
         }""")
+        title = info.get("title") or exact_url
         price = extract_best_price_from_text(info.get("priceText", ""))
-        if price and (ref <= 0 or price >= ref * 0.25):
-            return price, exact_url, info.get("title") or exact_url
+        if price and matches_product(title, query, price, ref, exclude_keywords):
+            return price, exact_url, title
     except Exception:
         pass
     return None, None, None
 
 
-def buscar_carrefour(page, termo: str, ref: float = 0.0):
+def buscar_carrefour(page, termo: str, ref: float = 0.0, exclude_keywords: list[str] | None = None):
     try:
         url = f"https://mercado.carrefour.com.br/busca/{urllib.parse.quote(termo)}"
         page.goto(url, timeout=15000, wait_until="domcontentloaded")
-        page.wait_for_timeout(2500)
+        page.wait_for_timeout(2800)
         cards = page.evaluate("""() => {
             return Array.from(document.querySelectorAll('a[href*="/produto/"]')).map(a => ({
                 href: a.getAttribute('href') || '',
@@ -215,7 +271,7 @@ def buscar_carrefour(page, termo: str, ref: float = 0.0):
             if price:
                 link = f"https://mercado.carrefour.com.br{c['href']}" if c["href"].startswith("/") else url
                 candidates.append((c["title"], price, link))
-        best = pick_best_candidate(candidates, termo, ref)
+        best = pick_best_candidate(candidates, termo, ref, exclude_keywords)
         if best:
             return best[0], best[1], best[2]
     except Exception:
@@ -223,7 +279,7 @@ def buscar_carrefour(page, termo: str, ref: float = 0.0):
     return None, None, None
 
 
-def buscar_tauste(page, termo: str, ref: float = 0.0):
+def buscar_tauste(page, termo: str, ref: float = 0.0, exclude_keywords: list[str] | None = None):
     try:
         url = f"https://tauste.com.br/taubate/catalogsearch/result/?q={urllib.parse.quote_plus(termo)}"
         page.goto(url, timeout=15000, wait_until="domcontentloaded")
@@ -240,7 +296,7 @@ def buscar_tauste(page, termo: str, ref: float = 0.0):
             price = extract_best_price_from_text(c["priceText"])
             if price:
                 candidates.append((c["title"], price, c["href"] or url))
-        best = pick_best_candidate(candidates, termo, ref)
+        best = pick_best_candidate(candidates, termo, ref, exclude_keywords)
         if best:
             return best[0], best[1], best[2]
     except Exception:
@@ -248,13 +304,13 @@ def buscar_tauste(page, termo: str, ref: float = 0.0):
     return None, None, None
 
 
-def buscar_nagumo(page, termo: str, ref: float = 0.0):
+def buscar_nagumo(page, termo: str, ref: float = 0.0, exclude_keywords: list[str] | None = None):
     try:
         url = f"https://www.nagumo.com.br/busca?q={urllib.parse.quote_plus(termo)}"
         page.goto(url, timeout=15000, wait_until="domcontentloaded")
-        page.wait_for_timeout(2200)
+        page.wait_for_timeout(2500)
         cards = page.evaluate("""() => {
-            return Array.from(document.querySelectorAll('.productCard')).map(el => ({
+            return Array.from(document.querySelectorAll('.productCard, [class*="productCard"]')).map(el => ({
                 text: (el.innerText || '').replace(/\\s+/g, ' ').trim(),
                 href: el.querySelector('a[href]')?.getAttribute('href') || ''
             })).filter(c => c.text.includes('R$') && !c.text.includes('Produto Indisponível'));
@@ -266,7 +322,7 @@ def buscar_nagumo(page, termo: str, ref: float = 0.0):
                 href = c["href"]
                 link = f"https://www.nagumo.com.br{href}" if href.startswith("/") else (href or url)
                 candidates.append((c["text"], price, link))
-        best = pick_best_candidate(candidates, termo, ref)
+        best = pick_best_candidate(candidates, termo, ref, exclude_keywords)
         if best:
             return best[0], best[1], best[2]
     except Exception:
@@ -333,13 +389,19 @@ def update_product_price(
     if current_price is not None and float(current_price) != menor_preco:
         update_payload["preco_anterior"] = current_price
 
-    try:
-        supabase.table("radar_produtos").update(update_payload).eq("id", prod["id"]).execute()
-    except Exception as exc:
-        if "prices_by_store" in str(exc):
-            update_payload.pop("prices_by_store", None)
+    optional_cols = {"prices_by_store", "preco_anterior", "matched_title"}
+    for _ in range(len(optional_cols) + 1):
+        try:
             supabase.table("radar_produtos").update(update_payload).eq("id", prod["id"]).execute()
-        else:
+            return
+        except Exception as exc:
+            msg = str(exc)
+            match = re.search(r"Could not find the '([^']+)' column", msg)
+            if match and match.group(1) in optional_cols and match.group(1) in update_payload:
+                missing_col = match.group(1)
+                print(f"  [DB] Coluna opcional '{missing_col}' ausente no Supabase; ignorando até rodar a migração.")
+                update_payload.pop(missing_col, None)
+                continue
             raise
 
 
@@ -372,8 +434,43 @@ def fetch_produtos_for_scope(only_favorites: bool = False, produto_id: str | Non
     return query.execute().data or []
 
 
+def clear_invalid_exact_url(prod: dict, reason: str):
+    """Remove exact_url inválida (ex.: semidesnatado em item integral) no banco e em memória."""
+    prod_id = prod["id"]
+    old_url = prod.get("exact_url")
+    prod["exact_url"] = None
+    print(f"  [SHIELD] Limpando exact_url inválida para '{prod['nome']}' ({reason}): {old_url}")
+    try:
+        supabase.table("radar_produtos").update({"exact_url": None}).eq("id", prod_id).execute()
+    except Exception as exc:
+        print(f"  [SHIELD] Aviso ao limpar exact_url no Supabase: {exc}")
+
+
+def fetch_store_for_product(page, prod: dict, store: str):
+    """Busca 1 produto em 1 supermercado, validando exact_url e exclude_keywords."""
+    nome = prod["nome"]
+    ref = float(prod.get("preco_referencia") or 0)
+    exclude_keywords = parse_exclude_keywords(prod.get("exclude_keywords"))
+    exact_url = (prod.get("exact_url") or "").strip()
+
+    if exact_url:
+        if not is_url_valid_for_product(exact_url, nome, exclude_keywords):
+            clear_invalid_exact_url(prod, "URL viola regra semântica")
+            exact_url = ""
+        elif infer_store_from_url(exact_url) == store:
+            preco, link, matched_title = scrape_exact_url(
+                page, exact_url, nome, ref, exclude_keywords
+            )
+            if preco and preco > 0:
+                return preco, link, matched_title
+            clear_invalid_exact_url(prod, "título raspado violou regra semântica ou sem preço")
+
+    fn = STORE_FETCHERS[store]
+    return fn(page, nome, ref, exclude_keywords)
+
+
 def run_favorites_mode(produto_id: str | None = None):
-    """Atualiza apenas os favoritos da Juliana (ou 1 item específico) com 1 worker sequencial."""
+    """Atualiza apenas os favoritos da Juliana (ou 1 item específico) nos 3 mercados."""
     produtos = fetch_produtos_for_scope(only_favorites=not bool(produto_id), produto_id=produto_id)
     if not produtos:
         print("[FAVORITES] Nenhum item favorito encontrado.")
@@ -390,23 +487,16 @@ def run_favorites_mode(produto_id: str | None = None):
 
         for prod in produtos:
             nome = prod["nome"]
-            ref = float(prod.get("preco_referencia") or 0)
-            exact_url = (prod.get("exact_url") or "").strip()
-            print(f"[FAVORITES] Buscando: {nome}...")
+            print(f"[FAVORITES] Buscando nos 3 mercados: {nome}...")
 
             resultados = []
-            if exact_url:
-                preco, link, matched_title = scrape_exact_url(page, exact_url, ref)
+            for mercado in ACTIVE_STORES:
+                preco, link, matched_title = fetch_store_for_product(page, prod, mercado)
                 if preco and preco > 0:
-                    store = infer_store_from_url(exact_url) or prod.get("mercado_vencedor") or "Tauste"
-                    resultados.append((preco, store, link, matched_title))
-
-            if not resultados:
-                for mercado in ACTIVE_STORES:
-                    fn = STORE_FETCHERS[mercado]
-                    preco, link, matched_title = fn(page, nome, ref)
-                    if preco and preco > 0:
-                        resultados.append((preco, mercado, link, matched_title))
+                    print(f"  - {mercado}: R$ {preco:.2f} | {(matched_title or '')[:55]}")
+                    resultados.append((preco, mercado, link, matched_title))
+                else:
+                    print(f"  - {mercado}: indisponível / sem match válido")
 
             if resultados:
                 for preco_loja, mercado_loja, link_loja, title_loja in resultados:
@@ -439,20 +529,11 @@ def run_store_mode(store_arg: str = "all"):
 
             print(f"[STORE] Iniciando bloco {store} ({total} itens)...")
             update_sync_status(store, "updating", 0, total)
-            fn = STORE_FETCHERS[store]
 
             try:
                 for idx, prod in enumerate(produtos, start=1):
                     nome = prod["nome"]
-                    ref = float(prod.get("preco_referencia") or 0)
-                    exact_url = (prod.get("exact_url") or "").strip()
-
-                    preco = link = matched_title = None
-                    if exact_url and infer_store_from_url(exact_url) == store:
-                        preco, link, matched_title = scrape_exact_url(page, exact_url, ref)
-
-                    if not preco:
-                        preco, link, matched_title = fn(page, nome, ref)
+                    preco, link, matched_title = fetch_store_for_product(page, prod, store)
 
                     if preco and preco > 0:
                         print(f"  [{store} {idx}/{total}] {nome} -> R$ {preco:.2f}")
