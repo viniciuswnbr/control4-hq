@@ -390,14 +390,18 @@ def processar_execucao(execucao: dict):
 if __name__ == "__main__":
     print("Radar Worker (4 Mercados + Trava 8h) ativo...")
     while True:
-        res = (
-            supabase.table("radar_execucoes")
-            .select("*")
-            .eq("status", "pendente")
-            .order("criado_em")
-            .limit(1)
-            .execute()
-        )
-        if res.data:
-            processar_execucao(res.data[0])
+        try:
+            res = (
+                supabase.table("radar_execucoes")
+                .select("*")
+                .eq("status", "pendente")
+                .order("criado_em")
+                .limit(1)
+                .execute()
+            )
+            if res.data:
+                processar_execucao(res.data[0])
+        except Exception as exc:
+            print(f"Erro transitório no polling do Supabase: {exc}")
+            time.sleep(5)
         time.sleep(4)
