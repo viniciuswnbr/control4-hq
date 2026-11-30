@@ -1,6 +1,17 @@
-import { ExternalLink, HelpCircle, Loader2, Play } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { ChevronDown, ChevronRight, ExternalLink, HelpCircle, Loader2, Play } from 'lucide-react';
 import { resolveProjectConfig, type ProjectConfig } from '../lib/projectLauncher';
+import { supabase } from '../lib/supabase';
 import type { Agent, ExecutionLog, Mission } from '../types/hq';
+
+interface LessonLearned {
+  id: string;
+  project_id: string | null;
+  category: string | null;
+  symptom: string | null;
+  prevention_rule: string | null;
+  created_at: string;
+}
 
 export interface LaunchFeedback {
   state: 'idle' | 'starting' | 'active' | 'offline' | 'error';
@@ -83,6 +94,31 @@ export function CommandCenterTab({
   onLaunchProject,
   onOpenFallbackModal,
 }: CommandCenterTabProps) {
+  const [lessons, setLessons] = useState<LessonLearned[]>([]);
+  const [lessonsOpen, setLessonsOpen] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    const loadLessons = async () => {
+      try {
+        const { data, error } = await supabase
+          .from('hq_lessons_learned')
+          .select('id, project_id, category, symptom, prevention_rule, created_at')
+          .order('created_at', { ascending: false })
+          .limit(8);
+        if (!error && data && active) {
+          setLessons(data as LessonLearned[]);
+        }
+      } catch {
+        // Tabela hq_lessons_learned pode ainda não existir no Supabase
+      }
+    };
+    void loadLessons();
+    return () => {
+      active = false;
+    };
+  }, []);
+
   return (
     <div className="layout">
       <div className="projects-grid">
@@ -318,6 +354,68 @@ export function CommandCenterTab({
 
       <aside className="sidebar">
         <h2>📡 Telemetria & War Room</h2>
+        <div style={{ marginBottom: '10px' }}>
+          <button
+            type="button"
+            onClick={() => setLessonsOpen((prev) => !prev)}
+            style={{
+              width: '100%',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              padding: '6px 10px',
+              borderRadius: '6px',
+              border: '1px solid rgba(148, 163, 184, 0.25)',
+              background: 'rgba(15, 23, 42, 0.45)',
+              color: '#cbd5e1',
+              fontSize: '0.75rem',
+              cursor: 'pointer',
+            }}
+          >
+            <span>🧠 Lições Aprendidas ({lessons.length})</span>
+            {lessonsOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+          </button>
+          {lessonsOpen && (
+            <div
+              style={{
+                marginTop: '6px',
+                padding: '8px',
+                borderRadius: '6px',
+                background: 'rgba(15, 23, 42, 0.35)',
+                border: '1px solid rgba(148, 163, 184, 0.15)',
+                maxHeight: '180px',
+                overflowY: 'auto',
+                fontSize: '0.72rem',
+                color: '#94a3b8',
+              }}
+            >
+              {lessons.length === 0 ? (
+                <div>Nenhuma lição registrada em hq_lessons_learned.</div>
+              ) : (
+                lessons.map((lesson) => (
+                  <div
+                    key={lesson.id}
+                    style={{
+                      paddingBottom: '6px',
+                      marginBottom: '6px',
+                      borderBottom: '1px solid rgba(148, 163, 184, 0.12)',
+                    }}
+                  >
+                    <div style={{ color: '#e2e8f0', fontWeight: 600 }}>
+                      [{lesson.category || 'GERAL'}] {lesson.project_id || 'global'}
+                    </div>
+                    {lesson.symptom && <div>{lesson.symptom}</div>}
+                    {lesson.prevention_rule && (
+                      <div style={{ color: '#86efac', marginTop: '2px' }}>
+                        Prevenção: {lesson.prevention_rule}
+                      </div>
+                    )}
+                  </div>
+                ))
+              )}
+            </div>
+          )}
+        </div>
         <div className="log-list">
           {logs.map((l) => {
             const time = new Date(l.created_at).toLocaleTimeString('pt-BR', {
