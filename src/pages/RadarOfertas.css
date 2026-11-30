@@ -13,7 +13,7 @@
   margin: 0 auto;
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 14px;
 }
 
 /* Header & Main Tabs */
@@ -21,7 +21,7 @@
   background: #ffffff;
   border: 1px solid #e2e8f0;
   border-radius: 18px;
-  padding: 18px;
+  padding: 16px;
   box-shadow: 0 4px 16px rgba(15, 23, 42, 0.04);
   display: flex;
   flex-direction: column;
@@ -70,10 +70,14 @@
 .radar-main-tabs {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
+  gap: 6px;
   background: #f1f5f9;
   padding: 5px;
   border-radius: 14px;
+}
+
+.radar-main-tabs-3 {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 
 .radar-main-tab {
@@ -82,15 +86,25 @@
   border-radius: 10px;
   background: transparent;
   color: #475569;
-  font-size: 14px;
+  font-size: 13px;
   font-weight: 700;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 8px;
+  gap: 6px;
+  padding: 6px 8px;
   transition: background 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
   touch-action: manipulation;
+  white-space: nowrap;
+}
+
+@media (max-width: 480px) {
+  .radar-main-tab {
+    font-size: 12px;
+    gap: 4px;
+    padding: 6px 4px;
+  }
 }
 
 .radar-main-tab.is-active {
@@ -113,7 +127,7 @@
   padding: 16px;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 10px;
 }
 
 .radar-primary-btn {
@@ -123,7 +137,7 @@
   border-radius: 14px;
   background: linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%);
   color: #ffffff;
-  font-size: 16px;
+  font-size: 15.5px;
   font-weight: 700;
   cursor: pointer;
   display: inline-flex;
@@ -145,27 +159,12 @@
   cursor: not-allowed;
 }
 
-.radar-stats-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-
-.radar-stat-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  background: #f8fafc;
-  border: 1px solid #e2e8f0;
-  border-radius: 999px;
-  padding: 5px 12px;
+.radar-favorites-hint {
+  margin: 0;
   font-size: 12.5px;
-  color: #334155;
-}
-
-.radar-stat-icon-hot {
-  color: #ea580c;
+  color: #64748b;
+  line-height: 1.45;
+  text-align: center;
 }
 
 /* Status Banners */
@@ -211,63 +210,121 @@
   }
 }
 
-/* Controls Bar */
-.radar-controls-bar {
+/* Sync Status Grid (Tauste / Carrefour / Nagumo) */
+.radar-sync-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+@media (max-width: 680px) {
+  .radar-sync-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.radar-sync-card {
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 14px;
+  padding: 11px 13px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.radar-sync-card.is-updating {
+  background: #fffbeb;
+  border-color: #fcd34d;
+}
+
+.radar-sync-card.is-done {
+  background: #f0fdf4;
+  border-color: #bbf7d0;
+}
+
+.radar-sync-card.is-error {
+  background: #fef2f2;
+  border-color: #fecaca;
+}
+
+.radar-sync-top {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-
-.radar-subtabs {
-  display: inline-flex;
-  gap: 6px;
-  background: #e2e8f0;
-  padding: 4px;
-  border-radius: 12px;
-}
-
-.radar-subtab {
-  border: none;
-  border-radius: 9px;
-  padding: 7px 12px;
-  font-size: 13px;
-  font-weight: 700;
-  color: #475569;
-  background: transparent;
-  cursor: pointer;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.radar-subtab.is-active {
-  background: #ffffff;
-  color: #0f172a;
-  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.08);
-}
-
-.radar-controls-right {
-  display: flex;
-  align-items: center;
   gap: 8px;
 }
 
-.radar-filter-pill,
-.radar-toggle-add-btn {
-  min-height: 38px;
-  border-radius: 10px;
-  border: 1px solid #cbd5e1;
-  background: #ffffff;
+.radar-sync-name {
+  font-size: 14px;
+  font-weight: 800;
+  color: #0f172a;
+}
+
+.radar-sync-hint {
+  font-size: 11px;
+  font-weight: 700;
+  color: #64748b;
+  background: #f1f5f9;
+  padding: 2px 8px;
+  border-radius: 999px;
+}
+
+.radar-sync-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  font-weight: 600;
   color: #334155;
-  font-size: 13px;
+}
+
+/* Filters Card */
+.radar-filters-card {
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 16px;
+  padding: 13px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.radar-filter-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.radar-filter-label {
+  font-size: 11px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: #64748b;
+}
+
+.radar-chip-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+
+.radar-filter-pill {
+  min-height: 34px;
+  border-radius: 999px;
+  border: 1px solid #cbd5e1;
+  background: #f8fafc;
+  color: #334155;
+  font-size: 12.5px;
   font-weight: 700;
   padding: 0 12px;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
+  touch-action: manipulation;
 }
 
 .radar-filter-pill.is-active {
@@ -276,133 +333,16 @@
   color: #c2410c;
 }
 
-.radar-toggle-add-btn {
+.radar-filter-pill.is-active-blue {
+  background: #eff6ff;
+  border-color: #93c5fd;
+  color: #1d4ed8;
+}
+
+.radar-filter-pill.is-active-dark {
   background: #0f172a;
   border-color: #0f172a;
   color: #ffffff;
-}
-
-/* Add Panel */
-.radar-add-panel {
-  background: #ffffff;
-  border: 1px solid #e2e8f0;
-  border-radius: 16px;
-  padding: 16px;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
-.radar-suggestions-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
-
-.radar-suggestions-title {
-  font-size: 13px;
-  font-weight: 700;
-  color: #334155;
-}
-
-.radar-suggestions-hint {
-  font-size: 11.5px;
-  color: #64748b;
-}
-
-.radar-suggestions-grid {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 7px;
-}
-
-.radar-suggestion-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 6px 10px;
-  border-radius: 999px;
-  border: 1px solid #cbd5e1;
-  background: #f8fafc;
-  color: #0f172a;
-  font-size: 12px;
-  font-weight: 600;
-  cursor: pointer;
-}
-
-.radar-suggestion-chip.is-added {
-  background: #ecfdf5;
-  border-color: #a7f3d0;
-  color: #047857;
-  cursor: default;
-}
-
-.radar-suggestion-price {
-  opacity: 0.75;
-}
-
-.radar-form-card {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding-top: 8px;
-  border-top: 1px solid #f1f5f9;
-}
-
-.radar-form-row {
-  display: grid;
-  grid-template-columns: 1fr 160px;
-  gap: 10px;
-}
-
-@media (max-width: 520px) {
-  .radar-form-row {
-    grid-template-columns: 1fr;
-  }
-}
-
-.radar-field {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.radar-label {
-  font-size: 12px;
-  font-weight: 700;
-  color: #475569;
-}
-
-.radar-input {
-  width: 100%;
-  min-height: 44px;
-  padding: 9px 12px;
-  border-radius: 10px;
-  border: 1.5px solid #cbd5e1;
-  background: #f8fafc;
-  color: #0f172a;
-  font-size: 15px;
-  outline: none;
-}
-
-.radar-input:focus {
-  border-color: #2563eb;
-  background: #ffffff;
-}
-
-.radar-add-btn {
-  min-height: 44px;
-  border: none;
-  border-radius: 10px;
-  background: #0f172a;
-  color: #ffffff;
-  font-size: 14.5px;
-  font-weight: 700;
-  cursor: pointer;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
 }
 
 /* Price Table */
@@ -416,7 +356,7 @@
 
 .radar-table-header {
   display: grid;
-  grid-template-columns: 1.6fr 0.9fr 0.9fr 1.2fr 1fr 1.45fr;
+  grid-template-columns: 1.8fr 0.85fr 0.85fr 1.15fr 1.05fr 0.9fr;
   gap: 10px;
   padding: 10px 14px;
   background: #f8fafc;
@@ -439,10 +379,10 @@
 
 .radar-table-row {
   display: grid;
-  grid-template-columns: 1.6fr 0.9fr 0.9fr 1.2fr 1fr 1.45fr;
+  grid-template-columns: 1.8fr 0.85fr 0.85fr 1.15fr 1.05fr 0.9fr;
   gap: 10px;
   align-items: center;
-  padding: 10px 14px;
+  padding: 12px 14px;
   border-bottom: 1px solid #f1f5f9;
   transition: background 0.12s ease;
 }
@@ -463,8 +403,15 @@
 .radar-cell {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 3px;
   min-width: 0;
+}
+
+.radar-product-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
 }
 
 .radar-cell-title {
@@ -474,8 +421,27 @@
   line-height: 1.3;
 }
 
+.radar-category-chip {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: #475569;
+  background: #f1f5f9;
+  padding: 2px 7px;
+  border-radius: 999px;
+}
+
+.radar-matched-title {
+  font-size: 12px;
+  color: #475569;
+  line-height: 1.35;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
 .radar-cell-date {
-  font-size: 11.5px;
+  font-size: 11px;
   color: #94a3b8;
 }
 
@@ -575,88 +541,34 @@
   flex-direction: row;
   align-items: center;
   justify-content: flex-end;
-  gap: 6px;
 }
 
-.radar-search-toggle-btn {
-  height: 30px;
+.radar-star-btn {
+  min-height: 36px;
   border-radius: 999px;
   border: 1px solid #cbd5e1;
-  padding: 0 10px;
-  font-size: 11.5px;
-  font-weight: 700;
-  cursor: pointer;
-  white-space: nowrap;
-  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
-}
-
-.radar-search-toggle-btn.is-included {
-  background: #dcfce7;
-  border-color: #86efac;
-  color: #166534;
-}
-
-.radar-search-toggle-btn.is-excluded {
-  background: #f1f5f9;
-  border-color: #cbd5e1;
-  color: #475569;
-}
-
-.radar-search-toggle-btn:disabled {
-  opacity: 0.6;
-  cursor: not-allowed;
-}
-
-.radar-btn-show {
-  color: #047857;
-  border-color: #a7f3d0;
-  background: #ecfdf5;
-}
-
-.radar-visibility-btn {
-  height: 32px;
-  border-radius: 8px;
-  border: 1px solid #cbd5e1;
   background: #ffffff;
-  color: #334155;
+  color: #475569;
   font-size: 12px;
   font-weight: 700;
-  padding: 0 9px;
+  padding: 0 11px;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 5px;
+  touch-action: manipulation;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
 }
 
-.radar-visibility-btn.is-show {
-  background: #ecfdf5;
-  border-color: #a7f3d0;
-  color: #047857;
+.radar-star-btn.is-fav {
+  background: #fffbeb;
+  border-color: #fcd34d;
+  color: #b45309;
 }
 
-.radar-icon-btn {
-  width: 32px;
-  height: 32px;
-  border-radius: 8px;
-  border: 1px solid #e2e8f0;
-  background: #ffffff;
-  color: #64748b;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-}
-
-.radar-btn-refresh {
-  color: #1d4ed8;
-  border-color: #bfdbfe;
-  background: #eff6ff;
-}
-
-.radar-btn-delete:hover {
-  color: #dc2626;
-  background: #fef2f2;
-  border-color: #fecaca;
+.radar-star-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
 }
 
 /* Responsive Mobile Table -> Clean Cards */

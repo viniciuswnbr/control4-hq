@@ -1,21 +1,16 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ArrowDownRight,
   ArrowUpRight,
   CheckCircle2,
-  ChevronDown,
-  ChevronUp,
   ExternalLink,
-  Eye,
-  EyeOff,
   Flame,
   Loader2,
   MapPin,
-  Plus,
   RefreshCw,
   ShoppingBasket,
+  Star,
   Store,
-  Trash2,
   Truck,
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
@@ -26,10 +21,20 @@ interface RadarExecucao {
   status: string;
   tipo?: string | null;
   produto_id?: string | null;
+  store_filter?: string | null;
   criado_em?: string | null;
   created_at?: string | null;
   atualizado_em?: string | null;
   finalizado_em?: string | null;
+}
+
+interface RadarSupermarketSync {
+  supermarket: 'Tauste' | 'Carrefour' | 'Nagumo' | string;
+  status: 'idle' | 'updating' | 'done' | 'error' | string;
+  progress_current: number;
+  progress_total: number;
+  last_updated_at?: string | null;
+  next_scheduled_hint?: string | null;
 }
 
 interface RadarProduto {
@@ -37,6 +42,11 @@ interface RadarProduto {
   nome?: string | null;
   produto?: string | null;
   nome_produto?: string | null;
+  matched_title?: string | null;
+  exact_url?: string | null;
+  category?: string | null;
+  is_favorite?: boolean | null;
+  is_curated?: boolean | null;
   preco_referencia: number;
   preco_anterior?: number | null;
   menor_preco_encontrado?: number | null;
@@ -58,22 +68,12 @@ interface DeliveryShortcut {
   brandClass: string;
 }
 
-interface SugestaoProduto {
-  nome: string;
-  preco: number;
-}
+const SUPERMARKETS_ORDER = ['Tauste', 'Carrefour', 'Nagumo'] as const;
 
-const SUGESTOES_PRODUTOS: SugestaoProduto[] = [
-  { nome: 'Café Pilão 500g', preco: 22.0 },
-  { nome: 'Arroz 5kg', preco: 28.0 },
-  { nome: 'Feijão Carioca 1kg', preco: 8.5 },
-  { nome: 'Leite Integral 1L', preco: 5.5 },
-  { nome: 'Azeite Extra Virgem 500ml', preco: 42.0 },
-  { nome: 'Óleo de Soja 900ml', preco: 7.5 },
-  { nome: 'Açúcar Refinado 1kg', preco: 5.0 },
-  { nome: 'Sabão em Pó 1,6kg', preco: 24.0 },
-  { nome: 'Papel Higiênico 12 rolos', preco: 22.0 },
-  { nome: 'Peito de Frango 1kg', preco: 22.0 },
+const DEFAULT_SYNC_ROWS: RadarSupermarketSync[] = [
+  { supermarket: 'Tauste', status: 'idle', progress_current: 0, progress_total: 0, next_scheduled_hint: '08:30' },
+  { supermarket: 'Carrefour', status: 'idle', progress_current: 0, progress_total: 0, next_scheduled_hint: '12:15' },
+  { supermarket: 'Nagumo', status: 'idle', progress_current: 0, progress_total: 0, next_scheduled_hint: '17:30' },
 ];
 
 const DELIVERY_SHORTCUTS: DeliveryShortcut[] = [
@@ -108,7 +108,6 @@ const DELIVERY_SHORTCUTS: DeliveryShortcut[] = [
 ];
 
 const STALE_EXECUCAO_MS = 5 * 60 * 1000;
-const COOLDOWN_8H_MS = 8 * 60 * 60 * 1000;
 
 const brlFormatter = new Intl.NumberFormat('pt-BR', {
   style: 'currency',
@@ -119,12 +118,11 @@ function formatBRL(value: number): string {
   return brlFormatter.format(value);
 }
 
-function normalizeKey(value: string): string {
-  return value
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .trim()
-    .toLowerCase();
+function formatHourMinute(isoDate?: string | null): string {
+  if (!isoDate) return '';
+  const dt = new Date(isoDate);
+  if (Number.isNaN(dt.getTime())) return '';
+  return dt.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
 }
 
 function getProdutoNome(item: RadarProduto): string {
@@ -168,32 +166,8 @@ function getDescontoInfo(item: RadarProduto): {
   return { valor, percentual };
 }
 
-function isNaProximaBusca(item: RadarProduto): boolean {
-  return item.monitorado !== false;
-}
-
-const HIDDEN_STORAGE_KEY = 'radar_ocultos_ids';
-
-function loadHiddenIds(): string[] {
-  try {
-    const raw = window.localStorage.getItem(HIDDEN_STORAGE_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
-}
-
 function getExecucaoTimestamp(exec: RadarExecucao): string {
   return exec.atualizado_em || exec.criado_em || exec.created_at || '';
-}
-
-function formatRemainingTime(ms: number): string {
-  const totalMinutes = Math.max(1, Math.ceil(ms / 60000));
-  const hours = Math.floor(totalMinutes / 60);
-  const minutes = totalMinutes % 60;
-  return `${hours}h ${String(minutes).padStart(2, '0')}m`;
 }
 
 function sortByDesconto(items: RadarProduto[]): RadarProduto[] {
@@ -208,30 +182,22 @@ function sortByDesconto(items: RadarProduto[]): RadarProduto[] {
 }
 
 export function RadarOfertas() {
-  const [mainTab, setMainTab] = useState<'supermercados' | 'delivery'>('supermercados');
-  const [listFilter, setListFilter] = useState<'todos' | 'na_busca' | 'ocultos'>('todos');
+  const [mainTab, setMainTab] = useState<'favoritos' | 'catalogo' | 'delivery'>('favoritos');
+  const [storeFilter, setStoreFilter] = useState<'Todos' | 'Tauste' | 'Carrefour' | 'Nagumo'>('Todos');
+  const [categoryFilter, setCategoryFilter] = useState<string>('Todas');
   const [onlyPromocoes, setOnlyPromocoes] = useState(false);
-  const [showAddForm, setShowAddForm] = useState(false);
-  const [hiddenIds, setHiddenIds] = useState<string[]>(() => loadHiddenIds());
 
   const [produtos, setProdutos] = useState<RadarProduto[]>([]);
+  const [syncList, setSyncList] = useState<RadarSupermarketSync[]>(DEFAULT_SYNC_ROWS);
   const [loadingProdutos, setLoadingProdutos] = useState(true);
-  const [execucaoStatus, setExecucaoStatus] = useState<string | null>(null);
-  const [ultimoConcluidoEm, setUltimoConcluidoEm] = useState<string | null>(null);
-  const [nowMs, setNowMs] = useState<number>(() => Date.now());
-  const [togglingId, setTogglingId] = useState<string | null>(null);
-  const [updatingIndividualId, setUpdatingIndividualId] = useState<string | null>(null);
-  const [showSuccessBanner, setShowSuccessBanner] = useState(false);
-  const [successMessage, setSuccessMessage] = useState(
-    'Busca concluída! Ofertas atualizadas com sucesso.'
-  );
-  const [submittingSearch, setSubmittingSearch] = useState(false);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  const [novoNome, setNovoNome] = useState('');
-  const [novoPreco, setNovoPreco] = useState('');
-  const [addingItem, setAddingItem] = useState(false);
-  const [addingSugestao, setAddingSugestao] = useState<string | null>(null);
+  const [favoritesExecStatus, setFavoritesExecStatus] = useState<string | null>(null);
+  const [submittingFavorites, setSubmittingFavorites] = useState(false);
+  const [togglingFavId, setTogglingFavId] = useState<string | null>(null);
+
+  const [showSuccessBanner, setShowSuccessBanner] = useState(false);
+  const [successMessage, setSuccessMessage] = useState('Preços dos favoritos atualizados!');
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const loadProdutos = useCallback(async () => {
     const { data, error } = await supabase
@@ -240,59 +206,50 @@ export function RadarOfertas() {
       .order('atualizado_em', { ascending: false });
 
     if (error) {
-      setErrorMsg('Não foi possível carregar os produtos.');
+      setErrorMsg('Não foi possível carregar o catálogo.');
     } else if (data) {
       setProdutos(sortByDesconto(data as RadarProduto[]));
     }
     setLoadingProdutos(false);
   }, []);
 
-  const loadLatestExecucao = useCallback(async () => {
-    const [activeRes, lastGeralRes] = await Promise.all([
-      supabase.from('radar_execucoes').select('*'),
-      supabase
-        .from('radar_execucoes')
-        .select('finalizado_em')
-        .eq('tipo', 'geral')
-        .eq('status', 'concluido')
-        .not('finalizado_em', 'is', null)
-        .order('finalizado_em', { ascending: false })
-        .limit(1),
-    ]);
+  const loadSyncStatus = useCallback(async () => {
+    const { data } = await supabase
+      .from('radar_supermarket_sync')
+      .select('*');
 
-    if (lastGeralRes.data && lastGeralRes.data.length > 0) {
-      setUltimoConcluidoEm(lastGeralRes.data[0].finalizado_em ?? null);
-    } else {
-      setUltimoConcluidoEm(null);
-    }
-
-    const data = activeRes.data;
     if (data && data.length > 0) {
-      const sorted = [...(data as RadarExecucao[])].sort((a, b) =>
-        getExecucaoTimestamp(b).localeCompare(getExecucaoTimestamp(a))
+      const byName = new Map<string, RadarSupermarketSync>(
+        (data as RadarSupermarketSync[]).map((row) => [row.supermarket, row])
       );
-      const latest = sorted[0];
-      const ts = getExecucaoTimestamp(latest);
-      const ageMs = ts ? Date.now() - new Date(ts).getTime() : 0;
-      const isFresh = Number.isFinite(ageMs) && ageMs < STALE_EXECUCAO_MS;
-
-      if (
-        isFresh &&
-        latest?.tipo !== 'individual' &&
-        (latest?.status === 'pendente' || latest?.status === 'rodando')
-      ) {
-        setExecucaoStatus(latest.status);
-      } else {
-        setExecucaoStatus(null);
-      }
+      setSyncList(
+        SUPERMARKETS_ORDER.map((name) => {
+          const fallback = DEFAULT_SYNC_ROWS.find((d) => d.supermarket === name)!;
+          return byName.get(name) ?? fallback;
+        })
+      );
     }
   }, []);
 
-  useEffect(() => {
-    const interval = window.setInterval(() => {
-      setNowMs(Date.now());
-    }, 30000);
-    return () => window.clearInterval(interval);
+  const loadLatestFavoritesExec = useCallback(async () => {
+    const { data } = await supabase
+      .from('radar_execucoes')
+      .select('*')
+      .eq('tipo', 'favoritos')
+      .order('criado_em', { ascending: false })
+      .limit(1);
+
+    if (data && data.length > 0) {
+      const latest = data[0] as RadarExecucao;
+      const ts = getExecucaoTimestamp(latest);
+      const ageMs = ts ? Date.now() - new Date(ts).getTime() : 0;
+      const isFresh = Number.isFinite(ageMs) && ageMs < STALE_EXECUCAO_MS;
+      if (isFresh && (latest.status === 'pendente' || latest.status === 'rodando')) {
+        setFavoritesExecStatus(latest.status);
+      } else {
+        setFavoritesExecStatus(null);
+      }
+    }
   }, []);
 
   useEffect(() => {
@@ -315,10 +272,10 @@ export function RadarOfertas() {
   }, []);
 
   useEffect(() => {
-    void Promise.all([loadProdutos(), loadLatestExecucao()]);
+    void Promise.all([loadProdutos(), loadSyncStatus(), loadLatestFavoritesExec()]);
 
     const channel = supabase
-      .channel('radar-ofertas-realtime')
+      .channel('radar-ofertas-v2-realtime')
       .on(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'radar_execucoes' },
@@ -326,37 +283,27 @@ export function RadarOfertas() {
           const row = payload.new as RadarExecucao | undefined;
           if (!row?.status) return;
 
-          if (row.tipo === 'individual') {
-            if (row.status === 'concluido') {
-              setUpdatingIndividualId(null);
-              setSuccessMessage('Preço individual atualizado com sucesso!');
+          if (row.tipo === 'favoritos') {
+            if (row.status === 'pendente' || row.status === 'rodando') {
+              setFavoritesExecStatus(row.status);
+              setShowSuccessBanner(false);
+            } else if (row.status === 'concluido') {
+              setFavoritesExecStatus(null);
+              setSuccessMessage('Preços dos favoritos atualizados com sucesso!');
               setShowSuccessBanner(true);
               void loadProdutos();
             } else if (row.status === 'erro') {
-              setUpdatingIndividualId(null);
-              setErrorMsg('Erro ao atualizar preço individual.');
+              setFavoritesExecStatus(null);
+              setErrorMsg('Erro ao atualizar preços dos favoritos.');
             }
-            return;
           }
-
-          if (row.status === 'pendente' || row.status === 'rodando') {
-            setExecucaoStatus(row.status);
-            setShowSuccessBanner(false);
-          } else if (row.status === 'concluido') {
-            setExecucaoStatus(null);
-            if (row.finalizado_em) {
-              setUltimoConcluidoEm(row.finalizado_em);
-              setNowMs(Date.now());
-            }
-            setSuccessMessage('Busca concluída! Ofertas atualizadas com sucesso.');
-            setShowSuccessBanner(true);
-            void loadProdutos();
-          } else if (row.status === 'bloqueado_8h') {
-            setExecucaoStatus(null);
-            void loadLatestExecucao();
-          } else {
-            setExecucaoStatus(null);
-          }
+        }
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'radar_supermarket_sync' },
+        () => {
+          void loadSyncStatus();
         }
       )
       .on(
@@ -371,249 +318,229 @@ export function RadarOfertas() {
     return () => {
       void supabase.removeChannel(channel);
     };
-  }, [loadProdutos, loadLatestExecucao]);
+  }, [loadProdutos, loadSyncStatus, loadLatestFavoritesExec]);
 
-  const cooldownRemainingMs = useMemo(() => {
-    if (!ultimoConcluidoEm) return 0;
-    const finishedAt = new Date(ultimoConcluidoEm).getTime();
-    if (!Number.isFinite(finishedAt)) return 0;
-    const remaining = COOLDOWN_8H_MS - (nowMs - finishedAt);
-    return remaining > 0 ? remaining : 0;
-  }, [ultimoConcluidoEm, nowMs]);
+  useEffect(() => {
+    if (favoritesExecStatus !== 'pendente') return;
+    const timer = window.setTimeout(() => {
+      setFavoritesExecStatus(null);
+      setErrorMsg(
+        'O worker local não respondeu em 30s. Verifique se o radar_worker.py está ativo.'
+      );
+    }, 30000);
+    return () => window.clearTimeout(timer);
+  }, [favoritesExecStatus]);
 
-  const isCooldownLocked = cooldownRemainingMs > 0;
-
-  const hiddenSet = useMemo(() => new Set(hiddenIds), [hiddenIds]);
-
-  const produtosVisiveis = useMemo(
-    () => produtos.filter((item) => !hiddenSet.has(item.id)),
-    [produtos, hiddenSet]
+  const favoritos = useMemo(
+    () => produtos.filter((item) => Boolean(item.is_favorite)),
+    [produtos]
   );
 
-  const produtosNaProximaBusca = useMemo(
-    () => produtosVisiveis.filter((item) => isNaProximaBusca(item)),
-    [produtosVisiveis]
-  );
-
-  const produtosOcultos = useMemo(
-    () => produtos.filter((item) => hiddenSet.has(item.id)),
-    [produtos, hiddenSet]
-  );
-
-  const listaExibida = useMemo(() => {
-    const base =
-      listFilter === 'todos'
-        ? produtosVisiveis
-        : listFilter === 'na_busca'
-          ? produtosNaProximaBusca
-          : produtosOcultos;
-    if (!onlyPromocoes) return base;
-    return base.filter((item) => {
-      const { valor } = getDescontoInfo(item);
-      return valor !== null && valor > 0;
+  const categories = useMemo(() => {
+    const set = new Set<string>();
+    produtos.forEach((p) => {
+      if (p.category) set.add(p.category);
     });
-  }, [listFilter, produtosVisiveis, produtosNaProximaBusca, produtosOcultos, onlyPromocoes]);
+    return ['Todas', ...Array.from(set).sort((a, b) => a.localeCompare(b, 'pt-BR'))];
+  }, [produtos]);
 
-  const resumoPromocoes = useMemo(() => {
-    const comDesconto = produtosVisiveis.filter((p) => {
-      const { valor } = getDescontoInfo(p);
-      return valor !== null && valor > 0;
+  const catalogoFiltrado = useMemo(() => {
+    return produtos.filter((item) => {
+      if (storeFilter !== 'Todos') {
+        const mercado = getMercadoNome(item);
+        if (mercado !== storeFilter) return false;
+      }
+      if (categoryFilter !== 'Todas') {
+        if ((item.category || 'Mercearia') !== categoryFilter) return false;
+      }
+      if (onlyPromocoes) {
+        const { valor } = getDescontoInfo(item);
+        if (valor === null || valor <= 0) return false;
+      }
+      return true;
     });
-    const maiorDesconto = comDesconto.reduce((max, p) => {
-      const pct = getDescontoInfo(p).percentual ?? 0;
-      return pct > max ? pct : max;
-    }, 0);
-    return {
-      totalEmPromocao: comDesconto.length,
-      maiorDesconto: Math.round(maiorDesconto),
-    };
-  }, [produtosVisiveis]);
+  }, [produtos, storeFilter, categoryFilter, onlyPromocoes]);
 
-  const handleBuscarPromocoes = async () => {
+  const handleAtualizarFavoritos = async () => {
     setErrorMsg(null);
     setShowSuccessBanner(false);
 
-    if (isCooldownLocked) {
-      setErrorMsg(
-        `Busca geral em intervalo mínimo de 8h. Próxima busca em ${formatRemainingTime(
-          cooldownRemainingMs
-        )}.`
-      );
+    if (favoritos.length === 0) {
+      setErrorMsg('Marque pelo menos 1 item com estrela (★) antes de atualizar os favoritos.');
       return;
     }
 
-    if (produtosNaProximaBusca.length === 0) {
-      setErrorMsg('Inclua pelo menos 1 produto na próxima busca antes de buscar.');
-      return;
-    }
-
-    setSubmittingSearch(true);
-
+    setSubmittingFavorites(true);
     const { error } = await supabase
       .from('radar_execucoes')
-      .insert({ tipo: 'geral', status: 'pendente' });
-
-    setSubmittingSearch(false);
+      .insert({ tipo: 'favoritos', status: 'pendente' });
+    setSubmittingFavorites(false);
 
     if (error) {
-      setErrorMsg(`Erro ao iniciar busca de promoções: ${error.message}`);
+      setErrorMsg(`Erro ao solicitar atualização dos favoritos: ${error.message}`);
       return;
     }
 
-    setSuccessMessage('Busca concluída! Ofertas atualizadas com sucesso.');
-    setExecucaoStatus('pendente');
+    setFavoritesExecStatus('pendente');
   };
 
-  const handleToggleProximaBusca = async (item: RadarProduto) => {
+  const handleToggleFavorite = async (item: RadarProduto) => {
     setErrorMsg(null);
-    const nextValue = !isNaProximaBusca(item);
-    setTogglingId(item.id);
+    const nextValue = !Boolean(item.is_favorite);
+    setTogglingFavId(item.id);
+
     setProdutos((prev) =>
       sortByDesconto(
-        prev.map((p) => (p.id === item.id ? { ...p, monitorado: nextValue } : p))
+        prev.map((p) => (p.id === item.id ? { ...p, is_favorite: nextValue } : p))
       )
     );
 
     const { error } = await supabase
       .from('radar_produtos')
-      .update({ monitorado: nextValue })
+      .update({ is_favorite: nextValue })
       .eq('id', item.id);
 
-    setTogglingId(null);
+    setTogglingFavId(null);
 
     if (error) {
-      setErrorMsg('Não foi possível atualizar a inclusão na próxima busca.');
+      setErrorMsg('Não foi possível atualizar o favorito.');
       void loadProdutos();
     }
   };
 
-  const handleToggleOcultar = async (item: RadarProduto) => {
-    const isHidden = hiddenSet.has(item.id);
-    const nextHidden = isHidden
-      ? hiddenIds.filter((id) => id !== item.id)
-      : [...hiddenIds, item.id];
+  const isUpdatingFavorites =
+    submittingFavorites ||
+    favoritesExecStatus === 'pendente' ||
+    favoritesExecStatus === 'rodando';
 
-    setHiddenIds(nextHidden);
-    try {
-      window.localStorage.setItem(HIDDEN_STORAGE_KEY, JSON.stringify(nextHidden));
-    } catch {
-      // ignore storage errors
-    }
+  const renderProductRow = (item: RadarProduto) => {
+    const nome = getProdutoNome(item);
+    const precoAnterior = getPrecoAnterior(item);
+    const precoAtual =
+      item.menor_preco_encontrado !== null &&
+      item.menor_preco_encontrado !== undefined
+        ? Number(item.menor_preco_encontrado)
+        : null;
+    const { valor: descontoValor, percentual: descontoPct } = getDescontoInfo(item);
+    const mercado = getMercadoNome(item);
+    const isFav = Boolean(item.is_favorite);
+    const isPromocao = descontoValor !== null && descontoValor > 0;
+    const isSuperOferta =
+      Boolean(item.super_oferta) || (descontoPct !== null && descontoPct >= 50);
+    const offerHref = item.link_oferta || item.exact_url || null;
 
-    // Ao ocultar, também pausa da busca automática; ao exibir novamente, mantém o estado
-    if (!isHidden && isNaProximaBusca(item)) {
-      await handleToggleProximaBusca(item);
-    }
+    return (
+      <div
+        key={item.id}
+        className={`radar-table-row ${
+          isSuperOferta ? 'is-super-oferta' : isPromocao ? 'is-promo' : ''
+        }`}
+      >
+        {/* Produto & Título Real Raspado */}
+        <div className="radar-cell radar-cell-product">
+          <div className="radar-product-top">
+            <span className="radar-cell-title">{nome}</span>
+            {item.category && <span className="radar-category-chip">{item.category}</span>}
+          </div>
+          {item.matched_title && (
+            <span className="radar-matched-title" title={item.matched_title}>
+              {item.matched_title}
+            </span>
+          )}
+          {item.atualizado_em && (
+            <span className="radar-cell-date">
+              Atualizado em {new Date(item.atualizado_em).toLocaleDateString('pt-BR')} às{' '}
+              {formatHourMinute(item.atualizado_em)}
+            </span>
+          )}
+        </div>
+
+        {/* Preço Anterior */}
+        <div className="radar-cell">
+          <span className="radar-mobile-label">Referência</span>
+          <span className={`radar-val-prev ${isPromocao ? 'is-crossed' : ''}`}>
+            {formatBRL(precoAnterior)}
+          </span>
+        </div>
+
+        {/* Preço Atual */}
+        <div className="radar-cell">
+          <span className="radar-mobile-label">Preço Atual</span>
+          {precoAtual !== null ? (
+            <span className={`radar-val-current ${isPromocao ? 'is-lower' : ''}`}>
+              {formatBRL(precoAtual)}
+            </span>
+          ) : (
+            <span className="radar-val-pending">Aguardando bloco</span>
+          )}
+        </div>
+
+        {/* Desconto */}
+        <div className="radar-cell">
+          <span className="radar-mobile-label">Economia</span>
+          {descontoValor !== null && descontoPct !== null ? (
+            descontoValor > 0 ? (
+              <span
+                className={`radar-discount-badge ${
+                  isSuperOferta ? 'is-super' : 'is-save'
+                }`}
+              >
+                <ArrowDownRight size={14} />
+                -{formatBRL(descontoValor)} ({Math.round(descontoPct)}%)
+              </span>
+            ) : descontoValor < 0 ? (
+              <span className="radar-discount-badge is-up">
+                <ArrowUpRight size={14} />
+                +{formatBRL(Math.abs(descontoValor))}
+              </span>
+            ) : (
+              <span className="radar-discount-badge is-neutral">Sem alteração</span>
+            )
+          ) : (
+            <span className="radar-val-pending">—</span>
+          )}
+        </div>
+
+        {/* Supermercado + Link */}
+        <div className="radar-cell">
+          <span className="radar-mobile-label">Supermercado</span>
+          {mercado ? (
+            <div className="radar-market-wrap">
+              <span className="radar-market-badge">{mercado}</span>
+              {offerHref && (
+                <a
+                  href={offerHref}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="radar-link-mini"
+                  title="Abrir produto no supermercado"
+                >
+                  Ver <ExternalLink size={12} />
+                </a>
+              )}
+            </div>
+          ) : (
+            <span className="radar-val-pending">—</span>
+          )}
+        </div>
+
+        {/* Ação Rápida: Estrela Favorito */}
+        <div className="radar-cell radar-cell-actions">
+          <button
+            type="button"
+            className={`radar-star-btn ${isFav ? 'is-fav' : ''}`}
+            disabled={togglingFavId === item.id}
+            onClick={() => void handleToggleFavorite(item)}
+            title={isFav ? 'Remover dos Favoritos' : 'Adicionar aos Favoritos'}
+            aria-label={isFav ? `Remover ${nome} dos favoritos` : `Favoritar ${nome}`}
+          >
+            <Star size={17} fill={isFav ? '#f59e0b' : 'none'} />
+            <span>{isFav ? 'Favorito' : 'Favoritar'}</span>
+          </button>
+        </div>
+      </div>
+    );
   };
-
-  const handleAtualizarIndividual = async (item: RadarProduto) => {
-    setErrorMsg(null);
-    setShowSuccessBanner(false);
-    setUpdatingIndividualId(item.id);
-
-    const { error } = await supabase.from('radar_execucoes').insert({
-      tipo: 'individual',
-      produto_id: item.id,
-      status: 'pendente',
-    });
-
-    if (error) {
-      setUpdatingIndividualId(null);
-      setErrorMsg(`Erro ao solicitar atualização individual: ${error.message}`);
-    }
-  };
-
-  const handleAddSugestao = async (sugestao: SugestaoProduto) => {
-    setErrorMsg(null);
-    setAddingSugestao(sugestao.nome);
-
-    const { data, error } = await supabase
-      .from('radar_produtos')
-      .insert({
-        nome: sugestao.nome,
-        preco_referencia: sugestao.preco,
-        monitorado: true,
-      })
-      .select()
-      .single();
-
-    setAddingSugestao(null);
-
-    if (error) {
-      setErrorMsg('Não foi possível adicionar o item sugerido.');
-      return;
-    }
-
-    if (data) {
-      setProdutos((prev) => sortByDesconto([data as RadarProduto, ...prev]));
-    }
-  };
-
-  const handleAddProduto = async (e: FormEvent) => {
-    e.preventDefault();
-    setErrorMsg(null);
-
-    const nomeLimpo = novoNome.trim();
-    const precoNumerico = Number(novoPreco.replace(',', '.'));
-
-    if (!nomeLimpo) {
-      setErrorMsg('Informe o nome do produto.');
-      return;
-    }
-    if (!Number.isFinite(precoNumerico) || precoNumerico <= 0) {
-      setErrorMsg('Informe um preço normal válido (ex: 22.00).');
-      return;
-    }
-
-    setAddingItem(true);
-    const { data, error } = await supabase
-      .from('radar_produtos')
-      .insert({
-        nome: nomeLimpo,
-        preco_referencia: precoNumerico,
-        monitorado: true,
-      })
-      .select()
-      .single();
-
-    setAddingItem(false);
-
-    if (error) {
-      setErrorMsg('Não foi possível adicionar o item à lista.');
-      return;
-    }
-
-    if (data) {
-      setProdutos((prev) => sortByDesconto([data as RadarProduto, ...prev]));
-    }
-    setNovoNome('');
-    setNovoPreco('');
-  };
-
-  const handleDeleteProduto = async (id: string) => {
-    setErrorMsg(null);
-    setProdutos((prev) => prev.filter((item) => item.id !== id));
-
-    const { error } = await supabase.from('radar_produtos').delete().eq('id', id);
-    if (error) {
-      setErrorMsg('Não foi possível remover o item.');
-      void loadProdutos();
-    }
-  };
-
-  const isBuscando = execucaoStatus === 'pendente' || execucaoStatus === 'rodando';
-  const nomesNaLista = new Set(produtos.map((p) => normalizeKey(getProdutoNome(p))));
-
-  useEffect(() => {
-    if (execucaoStatus !== 'pendente') return;
-    const timer = window.setTimeout(() => {
-      setExecucaoStatus(null);
-      setErrorMsg(
-        'O worker local não respondeu em 25s. Verifique se o radar_worker.py está ativo.'
-      );
-    }, 25000);
-    return () => window.clearTimeout(timer);
-  }, [execucaoStatus]);
 
   return (
     <main className="radar-root">
@@ -625,260 +552,100 @@ export function RadarOfertas() {
               <MapPin size={14} />
               Spazio Trevile • Taubaté/SP
             </span>
-            <span className="radar-markets-pill">
-              Tauste • Carrefour • Shibata • Nagumo
-            </span>
+            <span className="radar-markets-pill">Tauste • Carrefour • Nagumo</span>
           </div>
 
           <h1 className="radar-title">Radar de Ofertas</h1>
 
-          {/* Abas Principais: Supermercados vs Delivery */}
-          <div className="radar-main-tabs" role="tablist" aria-label="Categorias">
+          {/* Abas Principais */}
+          <div className="radar-main-tabs radar-main-tabs-3" role="tablist" aria-label="Navegação">
             <button
               type="button"
               role="tab"
-              aria-selected={mainTab === 'supermercados'}
-              className={`radar-main-tab ${
-                mainTab === 'supermercados' ? 'is-active' : ''
-              }`}
-              onClick={() => setMainTab('supermercados')}
+              aria-selected={mainTab === 'favoritos'}
+              className={`radar-main-tab ${mainTab === 'favoritos' ? 'is-active' : ''}`}
+              onClick={() => setMainTab('favoritos')}
             >
-              <Store size={17} />
-              Supermercados ({produtosVisiveis.length})
+              <Star size={16} fill={mainTab === 'favoritos' ? '#f59e0b' : 'none'} />
+              Favoritos ({favoritos.length})
+            </button>
+
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mainTab === 'catalogo'}
+              className={`radar-main-tab ${mainTab === 'catalogo' ? 'is-active' : ''}`}
+              onClick={() => setMainTab('catalogo')}
+            >
+              <Store size={16} />
+              Lista Total ({produtos.length})
             </button>
 
             <button
               type="button"
               role="tab"
               aria-selected={mainTab === 'delivery'}
-              className={`radar-main-tab ${
-                mainTab === 'delivery' ? 'is-active' : ''
-              }`}
+              className={`radar-main-tab ${mainTab === 'delivery' ? 'is-active' : ''}`}
               onClick={() => setMainTab('delivery')}
             >
-              <Truck size={17} />
-              Delivery ({DELIVERY_SHORTCUTS.length})
+              <Truck size={16} />
+              Delivery
             </button>
           </div>
         </header>
 
-        {/* ABA 1: SUPERMERCADOS */}
-        {mainTab === 'supermercados' && (
+        {/* Mensagens Globais */}
+        {showSuccessBanner && !isUpdatingFavorites && (
+          <div className="radar-status-banner radar-status-success" role="status">
+            <CheckCircle2 size={18} style={{ flexShrink: 0 }} />
+            <span>{successMessage}</span>
+          </div>
+        )}
+
+        {errorMsg && (
+          <div className="radar-status-banner radar-status-error" role="alert">
+            <span>{errorMsg}</span>
+          </div>
+        )}
+
+        {/* ABA 1: ⭐ FAVORITOS (FOCO DA JULIANA) */}
+        {mainTab === 'favoritos' && (
           <section className="radar-section">
-            {/* Ação principal + resumo */}
             <div className="radar-toolbar-card">
               <button
                 type="button"
                 className="radar-primary-btn"
-                onClick={handleBuscarPromocoes}
-                disabled={submittingSearch || isBuscando || isCooldownLocked}
+                onClick={handleAtualizarFavoritos}
+                disabled={isUpdatingFavorites}
               >
-                {submittingSearch || isBuscando ? (
+                {isUpdatingFavorites ? (
                   <>
                     <Loader2 size={19} className="radar-spinner" />
-                    Buscando nos 4 mercados...
+                    Atualizando preços dos favoritos...
                   </>
-                ) : isCooldownLocked ? (
-                  `⏳ Próxima busca geral em ${formatRemainingTime(cooldownRemainingMs)}`
                 ) : (
-                  '🔍 Buscar Promoções Agora'
+                  <>
+                    <RefreshCw size={18} />
+                    🔄 Atualizar Preços dos Favoritos
+                  </>
                 )}
               </button>
 
-              {(submittingSearch || isBuscando) && (
+              {isUpdatingFavorites && (
                 <div className="radar-status-banner radar-status-running" role="status">
                   <Loader2 size={18} className="radar-spinner" />
-                  <span>Consultando Tauste, Carrefour, Shibata e Nagumo...</span>
-                </div>
-              )}
-
-              {showSuccessBanner && !submittingSearch && !isBuscando && (
-                <div className="radar-status-banner radar-status-success" role="status">
-                  <CheckCircle2 size={18} style={{ flexShrink: 0 }} />
-                  <span>{successMessage}</span>
-                </div>
-              )}
-
-              {errorMsg && (
-                <div className="radar-status-banner radar-status-error" role="alert">
-                  <span>{errorMsg}</span>
-                </div>
-              )}
-
-              {/* Resumo rápido de promoções */}
-              <div className="radar-stats-row">
-                <div className="radar-stat-chip">
-                  <Flame size={15} className="radar-stat-icon-hot" />
                   <span>
-                    <strong>{resumoPromocoes.totalEmPromocao}</strong> em promoção
+                    Consultando apenas seus {favoritos.length} itens favoritos nos supermercados...
                   </span>
                 </div>
-                <div className="radar-stat-chip">
-                  <span>
-                    <strong>{produtosNaProximaBusca.length}</strong> de{' '}
-                    <strong>{produtosVisiveis.length}</strong> na próxima busca
-                  </span>
-                </div>
-                {resumoPromocoes.maiorDesconto > 0 && (
-                  <div className="radar-stat-chip">
-                    <span>
-                      Maior desconto: <strong>{resumoPromocoes.maiorDesconto}% OFF</strong>
-                    </span>
-                  </div>
-                )}
-              </div>
+              )}
+
+              <p className="radar-favorites-hint">
+                Lista rápida da Juliana. Toque na estrela ★ para remover ou adicione mais itens na
+                aba <strong>Lista Total</strong>.
+              </p>
             </div>
 
-            {/* Controles de visualização: Todos / Na próxima busca / Ocultos */}
-            <div className="radar-controls-bar">
-              <div className="radar-subtabs" role="tablist" aria-label="Exibição">
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={listFilter === 'todos'}
-                  className={`radar-subtab ${
-                    listFilter === 'todos' ? 'is-active' : ''
-                  }`}
-                  onClick={() => setListFilter('todos')}
-                >
-                  Todos ({produtosVisiveis.length})
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={listFilter === 'na_busca'}
-                  className={`radar-subtab ${
-                    listFilter === 'na_busca' ? 'is-active' : ''
-                  }`}
-                  onClick={() => setListFilter('na_busca')}
-                >
-                  Na próxima busca ({produtosNaProximaBusca.length})
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={listFilter === 'ocultos'}
-                  className={`radar-subtab ${
-                    listFilter === 'ocultos' ? 'is-active' : ''
-                  }`}
-                  onClick={() => setListFilter('ocultos')}
-                >
-                  <EyeOff size={13} />
-                  Ocultos ({produtosOcultos.length})
-                </button>
-              </div>
-
-              <div className="radar-controls-right">
-                <button
-                  type="button"
-                  className={`radar-filter-pill ${onlyPromocoes ? 'is-active' : ''}`}
-                  onClick={() => setOnlyPromocoes((prev) => !prev)}
-                >
-                  <Flame size={14} />
-                  Só promoções
-                </button>
-
-                <button
-                  type="button"
-                  className="radar-toggle-add-btn"
-                  onClick={() => setShowAddForm((prev) => !prev)}
-                >
-                  <Plus size={15} />
-                  Produto
-                  {showAddForm ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
-                </button>
-              </div>
-            </div>
-
-            {/* Formulário colapsável de adicionar produto */}
-            {showAddForm && (
-              <div className="radar-add-panel">
-                <div className="radar-suggestions-header">
-                  <span className="radar-suggestions-title">Sugestões rápidas</span>
-                  <span className="radar-suggestions-hint">1 clique para adicionar</span>
-                </div>
-                <div className="radar-suggestions-grid">
-                  {SUGESTOES_PRODUTOS.map((sug) => {
-                    const jaNaLista = nomesNaLista.has(normalizeKey(sug.nome));
-                    const isAddingThis = addingSugestao === sug.nome;
-                    return (
-                      <button
-                        key={sug.nome}
-                        type="button"
-                        className={`radar-suggestion-chip ${
-                          jaNaLista ? 'is-added' : ''
-                        }`}
-                        disabled={jaNaLista || isAddingThis}
-                        onClick={() => void handleAddSugestao(sug)}
-                      >
-                        <span>
-                          {jaNaLista ? '✓ ' : isAddingThis ? '... ' : '+ '}
-                          {sug.nome}
-                        </span>
-                        <span className="radar-suggestion-price">
-                          {formatBRL(sug.preco)}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-
-                <form className="radar-form-card" onSubmit={handleAddProduto}>
-                  <div className="radar-form-row">
-                    <div className="radar-field">
-                      <label htmlFor="radar-nome" className="radar-label">
-                        Nome do Produto
-                      </label>
-                      <input
-                        id="radar-nome"
-                        type="text"
-                        className="radar-input"
-                        placeholder="Ex: Café Pilão 500g"
-                        value={novoNome}
-                        onChange={(e) => setNovoNome(e.target.value)}
-                        disabled={addingItem}
-                      />
-                    </div>
-
-                    <div className="radar-field">
-                      <label htmlFor="radar-preco" className="radar-label">
-                        Preço Anterior / Ref. (R$)
-                      </label>
-                      <input
-                        id="radar-preco"
-                        type="text"
-                        inputMode="decimal"
-                        className="radar-input"
-                        placeholder="22.00"
-                        value={novoPreco}
-                        onChange={(e) => setNovoPreco(e.target.value)}
-                        disabled={addingItem}
-                      />
-                    </div>
-                  </div>
-
-                  <button
-                    type="submit"
-                    className="radar-add-btn"
-                    disabled={addingItem}
-                  >
-                    {addingItem ? (
-                      <>
-                        <Loader2 size={18} className="radar-spinner" />
-                        Adicionando...
-                      </>
-                    ) : (
-                      <>
-                        <Plus size={18} />
-                        Adicionar à Lista
-                      </>
-                    )}
-                  </button>
-                </form>
-              </div>
-            )}
-
-            {/* Tabela / Lista de Preços e Evolução */}
             {loadingProdutos ? (
               <div className="radar-empty-state">
                 <Loader2
@@ -886,227 +653,174 @@ export function RadarOfertas() {
                   className="radar-spinner"
                   style={{ margin: '0 auto 8px', display: 'block' }}
                 />
-                Carregando produtos...
+                Carregando favoritos...
               </div>
-            ) : listaExibida.length === 0 ? (
+            ) : favoritos.length === 0 ? (
               <div className="radar-empty-state">
-                <ShoppingBasket
-                  size={26}
-                  style={{ margin: '0 auto 8px', display: 'block', color: '#94a3b8' }}
+                <Star
+                  size={28}
+                  style={{ margin: '0 auto 8px', display: 'block', color: '#f59e0b' }}
                 />
-                {onlyPromocoes
-                  ? 'Nenhum item com desconto encontrado neste filtro.'
-                  : listFilter === 'todos'
-                    ? 'Nenhum produto cadastrado. Clique em "+ Produto" acima para adicionar.'
-                    : listFilter === 'na_busca'
-                      ? 'Nenhum item selecionado para a próxima busca.'
-                      : 'Nenhum produto oculto no momento.'}
+                Nenhum favorito marcado ainda. Acesse a aba{' '}
+                <strong>Lista Total</strong> e toque na estrela ☆ dos itens essenciais da casa.
               </div>
             ) : (
               <div className="radar-table-card">
                 <div className="radar-table-header">
                   <span>Produto</span>
-                  <span>Preço Anterior</span>
+                  <span>Referência</span>
                   <span>Preço Atual</span>
-                  <span>Desconto</span>
+                  <span>Economia</span>
                   <span>Supermercado</span>
-                  <span className="radar-col-actions">Próxima busca / Ações</span>
+                  <span className="radar-col-actions">Favorito</span>
                 </div>
+                <div className="radar-table-body">{favoritos.map(renderProductRow)}</div>
+              </div>
+            )}
+          </section>
+        )}
 
-                <div className="radar-table-body">
-                  {listaExibida.map((item) => {
-                    const nome = getProdutoNome(item);
-                    const precoAnterior = getPrecoAnterior(item);
-                    const precoAtual =
-                      item.menor_preco_encontrado !== null &&
-                      item.menor_preco_encontrado !== undefined
-                        ? Number(item.menor_preco_encontrado)
-                        : null;
+        {/* ABA 2: 🏪 LISTA TOTAL POR SUPERMERCADO */}
+        {mainTab === 'catalogo' && (
+          <section className="radar-section">
+            {/* Barra de Status por Mercado (Tempo Real) */}
+            <div className="radar-sync-grid" aria-label="Status de atualização por supermercado">
+              {syncList.map((sync) => {
+                const isUpdating = sync.status === 'updating';
+                const isDone = sync.status === 'done';
+                const isError = sync.status === 'error';
+                const hora = formatHourMinute(sync.last_updated_at);
 
-                    const { valor: descontoValor, percentual: descontoPct } =
-                      getDescontoInfo(item);
-                    const mercado = getMercadoNome(item);
-                    const naBusca = isNaProximaBusca(item);
-                    const isHidden = hiddenSet.has(item.id);
-                    const isPromocao = descontoValor !== null && descontoValor > 0;
-                    const isSuperOferta =
-                      Boolean(item.super_oferta) ||
-                      (descontoPct !== null && descontoPct >= 50);
-                    const isUpdatingThis = updatingIndividualId === item.id;
-                    const isTogglingThis = togglingId === item.id;
+                return (
+                  <div
+                    key={sync.supermarket}
+                    className={`radar-sync-card ${
+                      isUpdating
+                        ? 'is-updating'
+                        : isDone
+                          ? 'is-done'
+                          : isError
+                            ? 'is-error'
+                            : 'is-idle'
+                    }`}
+                  >
+                    <div className="radar-sync-top">
+                      <span className="radar-sync-name">{sync.supermarket}</span>
+                      {sync.next_scheduled_hint && !isUpdating && (
+                        <span className="radar-sync-hint">Bloco {sync.next_scheduled_hint}</span>
+                      )}
+                    </div>
 
-                    return (
-                      <div
-                        key={item.id}
-                        className={`radar-table-row ${
-                          isSuperOferta
-                            ? 'is-super-oferta'
-                            : isPromocao
-                              ? 'is-promo'
-                              : ''
-                        }`}
-                      >
-                        {/* Produto */}
-                        <div className="radar-cell radar-cell-product">
-                          <span className="radar-cell-title">{nome}</span>
-                          {item.atualizado_em && (
-                            <span className="radar-cell-date">
-                              Atualizado em{' '}
-                              {new Date(item.atualizado_em).toLocaleDateString('pt-BR')}
-                            </span>
-                          )}
-                        </div>
-
-                        {/* Preço Anterior */}
-                        <div className="radar-cell">
-                          <span className="radar-mobile-label">Preço Anterior</span>
-                          <span
-                            className={`radar-val-prev ${
-                              isPromocao ? 'is-crossed' : ''
-                            }`}
-                          >
-                            {formatBRL(precoAnterior)}
+                    <div className="radar-sync-status">
+                      {isUpdating ? (
+                        <>
+                          <Loader2 size={14} className="radar-spinner" />
+                          <span>
+                            Atualizando ({sync.progress_current}/{sync.progress_total})...
                           </span>
-                        </div>
+                        </>
+                      ) : isDone && hora ? (
+                        <span>✅ Atualizado às {hora}</span>
+                      ) : isError ? (
+                        <span>⚠️ Erro no último bloco</span>
+                      ) : (
+                        <span>⏳ Aguardando próximo bloco</span>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
 
-                        {/* Preço Atual */}
-                        <div className="radar-cell">
-                          <span className="radar-mobile-label">Preço Atual</span>
-                          {precoAtual !== null ? (
-                            <span
-                              className={`radar-val-current ${
-                                isPromocao ? 'is-lower' : ''
-                              }`}
-                            >
-                              {formatBRL(precoAtual)}
-                            </span>
-                          ) : (
-                            <span className="radar-val-pending">Aguardando busca</span>
-                          )}
-                        </div>
+            {/* Filtros por Supermercado, Categoria e Só Promoção */}
+            <div className="radar-filters-card">
+              <div className="radar-filter-group">
+                <span className="radar-filter-label">Supermercado</span>
+                <div className="radar-chip-row">
+                  {(['Todos', 'Tauste', 'Carrefour', 'Nagumo'] as const).map((store) => (
+                    <button
+                      key={store}
+                      type="button"
+                      className={`radar-filter-pill ${
+                        storeFilter === store ? 'is-active-blue' : ''
+                      }`}
+                      onClick={() => setStoreFilter(store)}
+                    >
+                      {store}
+                    </button>
+                  ))}
+                </div>
+              </div>
 
-                        {/* Valor do Desconto & Evolução */}
-                        <div className="radar-cell">
-                          <span className="radar-mobile-label">Desconto</span>
-                          {descontoValor !== null && descontoPct !== null ? (
-                            descontoValor > 0 ? (
-                              <span
-                                className={`radar-discount-badge ${
-                                  isSuperOferta ? 'is-super' : 'is-save'
-                                }`}
-                              >
-                                <ArrowDownRight size={14} />
-                                -{formatBRL(descontoValor)} ({Math.round(descontoPct)}%)
-                              </span>
-                            ) : descontoValor < 0 ? (
-                              <span className="radar-discount-badge is-up">
-                                <ArrowUpRight size={14} />
-                                +{formatBRL(Math.abs(descontoValor))}
-                              </span>
-                            ) : (
-                              <span className="radar-discount-badge is-neutral">
-                                Sem alteração
-                              </span>
-                            )
-                          ) : (
-                            <span className="radar-val-pending">—</span>
-                          )}
-                        </div>
+              <div className="radar-filter-group">
+                <span className="radar-filter-label">Categoria</span>
+                <div className="radar-chip-row">
+                  {categories.map((cat) => (
+                    <button
+                      key={cat}
+                      type="button"
+                      className={`radar-filter-pill ${
+                        categoryFilter === cat ? 'is-active-dark' : ''
+                      }`}
+                      onClick={() => setCategoryFilter(cat)}
+                    >
+                      {cat}
+                    </button>
+                  ))}
 
-                        {/* Supermercado */}
-                        <div className="radar-cell">
-                          <span className="radar-mobile-label">Supermercado</span>
-                          {mercado ? (
-                            <div className="radar-market-wrap">
-                              <span className="radar-market-badge">{mercado}</span>
-                              {item.link_oferta && (
-                                <a
-                                  href={item.link_oferta}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className="radar-link-mini"
-                                  title="Abrir oferta no site"
-                                >
-                                  Ver <ExternalLink size={12} />
-                                </a>
-                              )}
-                            </div>
-                          ) : (
-                            <span className="radar-val-pending">—</span>
-                          )}
-                        </div>
+                  <button
+                    type="button"
+                    className={`radar-filter-pill ${onlyPromocoes ? 'is-active' : ''}`}
+                    onClick={() => setOnlyPromocoes((prev) => !prev)}
+                  >
+                    <Flame size={14} />
+                    Só em promoção
+                  </button>
+                </div>
+              </div>
+            </div>
 
-                        {/* Ações */}
-                        <div className="radar-cell radar-cell-actions">
-                          {!isHidden && (
-                            <button
-                              type="button"
-                              className={`radar-search-toggle-btn ${
-                                naBusca ? 'is-included' : 'is-excluded'
-                              }`}
-                              disabled={isTogglingThis}
-                              title={
-                                naBusca
-                                  ? 'Incluído na próxima busca (clique para remover)'
-                                  : 'Fora da próxima busca (clique para incluir)'
-                              }
-                              onClick={() => void handleToggleProximaBusca(item)}
-                            >
-                              {naBusca ? '✓ Na busca' : '+ Incluir'}
-                            </button>
-                          )}
-
-                          <button
-                            type="button"
-                            className="radar-icon-btn radar-btn-refresh"
-                            title="Atualizar preço agora"
-                            disabled={isUpdatingThis}
-                            onClick={() => void handleAtualizarIndividual(item)}
-                          >
-                            {isUpdatingThis ? (
-                              <Loader2 size={14} className="radar-spinner" />
-                            ) : (
-                              <RefreshCw size={14} />
-                            )}
-                          </button>
-
-                          <button
-                            type="button"
-                            className={`radar-icon-btn ${
-                              isHidden ? 'radar-btn-show' : ''
-                            }`}
-                            title={isHidden ? 'Voltar a exibir' : 'Ocultar da lista'}
-                            onClick={() => void handleToggleOcultar(item)}
-                          >
-                            {isHidden ? <Eye size={14} /> : <EyeOff size={14} />}
-                          </button>
-
-                          <button
-                            type="button"
-                            className="radar-icon-btn radar-btn-delete"
-                            title={`Excluir ${nome}`}
-                            aria-label={`Excluir ${nome}`}
-                            onClick={() => void handleDeleteProduto(item.id)}
-                          >
-                            <Trash2 size={14} />
-                          </button>
-                        </div>
-                      </div>
-                    );
-                  })}
+            {/* Tabela / Cards Mobile-First */}
+            {loadingProdutos ? (
+              <div className="radar-empty-state">
+                <Loader2
+                  size={22}
+                  className="radar-spinner"
+                  style={{ margin: '0 auto 8px', display: 'block' }}
+                />
+                Carregando catálogo curado...
+              </div>
+            ) : catalogoFiltrado.length === 0 ? (
+              <div className="radar-empty-state">
+                <ShoppingBasket
+                  size={26}
+                  style={{ margin: '0 auto 8px', display: 'block', color: '#94a3b8' }}
+                />
+                Nenhum produto encontrado para os filtros selecionados.
+              </div>
+            ) : (
+              <div className="radar-table-card">
+                <div className="radar-table-header">
+                  <span>Produto</span>
+                  <span>Referência</span>
+                  <span>Preço Atual</span>
+                  <span>Economia</span>
+                  <span>Supermercado</span>
+                  <span className="radar-col-actions">Favorito</span>
+                </div>
+                <div className="radar-table-body">
+                  {catalogoFiltrado.map(renderProductRow)}
                 </div>
               </div>
             )}
           </section>
         )}
 
-        {/* ABA 2: DELIVERY */}
+        {/* ABA 3: DELIVERY */}
         {mainTab === 'delivery' && (
           <section className="radar-section">
             <div className="radar-section-header">
-              <h2 className="radar-section-title">
-                Delivery Até R$ 10 + Frete Grátis
-              </h2>
+              <h2 className="radar-section-title">Delivery Até R$ 10 + Frete Grátis</h2>
               <span className="radar-section-badge">Atalhos 1 Clique</span>
             </div>
 

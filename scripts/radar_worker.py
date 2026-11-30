@@ -1,3 +1,4 @@
+import argparse
 import os
 import re
 import time
@@ -37,6 +38,8 @@ if not SUPABASE_KEY:
 
 supabase = create_client(SUPABASE_URL, SUPABASE_KEY)
 
+ACTIVE_STORES = ["Tauste", "Carrefour", "Nagumo"]
+
 STOP_WORDS = {
     "de", "da", "do", "das", "dos", "com", "sem", "para", "em", "e", "ou", "tipo", "rolos", "rolo"
 }
@@ -45,7 +48,12 @@ PACK_RE = re.compile(r"\b(\d+)\s*rolos?\b", re.I)
 PRICE_RE = re.compile(r"R\$\s*(\d{1,3}(?:\.\d{3})*,\d{2}|\d+,\d{2})(?!\s*/)")
 
 EXCLUSIONS = {
-    "leite": ["condensado", "creme de leite", "coco", "doce de leite", "achocolatado", "iogurte", "composto lacteo", "bebida lactea", "em po", "cafe com leite", "sachet", "sache", "cappuccino", "fermentado", "activia", "yakult"],
+    "leite": [
+        "condensado", "creme de leite", "coco", "doce de leite", "achocolatado",
+        "iogurte", "composto lacteo", "bebida lactea", "em po", "cafe com leite",
+        "sachet", "sache", "cappuccino", "fermentado", "activia", "yakult",
+    ],
+    "integral": ["semidesnatado", "semi-desnatado", "desnatado"],
     "arroz": ["tempero", "chips", "biscoito", "bolacha", "farinha", "vinagre", "arroz doce", "bebida"],
     "cafe": ["capsula", "cappuccino", "achocolatado", "filtro", "biscoito", "bala"],
     "azeite": ["sardinha", "atum", "molho", "tempero", "azeitona"],
@@ -78,7 +86,7 @@ def matches_product(title: str, query: str, price: float, ref: float = 0.0) -> b
     if ref > 0 and price < ref * 0.25:
         return False
 
-    # 2. Exclusões semânticas (ex: não aceitar "tempero para arroz" ao buscar "arroz")
+    # 2. Exclusões semânticas (ex: não aceitar "semidesnatado" ao buscar "integral")
     for head, blocked_words in EXCLUSIONS.items():
         if re.search(rf"\b{head}\b", norm_query):
             for bw in blocked_words:
@@ -91,7 +99,7 @@ def matches_product(title: str, query: str, price: float, ref: float = 0.0) -> b
         if not re.search(rf"(?<![\d.]){re.escape(sz)}\b", norm_title):
             return False
 
-    # Se a busca não especificou tamanho (ex: "leite zero lactose"), evita sachês/miniaturas/itens em gramas (<300ml ou g)
+    # Se a busca não especificou tamanho, evita sachês/miniaturas/itens em gramas (<500ml ou g)
     if not query_sizes and ref >= 5.0:
         if re.search(r"\b\d+g\b", norm_title) or re.search(r"\b[1-4]\d{2}ml\b", norm_title):
             return False
@@ -155,6 +163,39 @@ def otimizar_pagina(page):
     )
 
 
+def infer_store_from_url(url: str) -> str | None:
+    low = url.lower()
+    if "tauste.com" in low:
+        return "Tauste"
+    if "carrefour.com" in low:
+        return "Carrefour"
+    if "nagumo.com" in low:
+        return "Nagumo"
+    return None
+
+
+def scrape_exact_url(page, exact_url: str, ref: float = 0.0):
+    """Raspa diretamente a URL exata validada para eliminar ambiguidade de busca."""
+    try:
+        page.goto(exact_url, timeout=15000, wait_until="domcontentloaded")
+        page.wait_for_timeout(2000)
+        info = page.evaluate("""() => {
+            const h1 = document.querySelector('h1, .page-title span, [data-testid="product-title"]');
+            const title = (h1?.innerText || document.title || '').replace(/\\s+/g, ' ').trim();
+            const priceEl = document.querySelector(
+                '[data-price-type="finalPrice"] .price, .price-box .price, [data-testid="price-value"], .product-price'
+            );
+            const priceText = (priceEl?.innerText || document.body?.innerText || '').slice(0, 1500);
+            return { title, priceText };
+        }""")
+        price = extract_best_price_from_text(info.get("priceText", ""))
+        if price and (ref <= 0 or price >= ref * 0.25):
+            return price, exact_url, info.get("title") or exact_url
+    except Exception:
+        pass
+    return None, None, None
+
+
 def buscar_carrefour(page, termo: str, ref: float = 0.0):
     try:
         url = f"https://mercado.carrefour.com.br/busca/{urllib.parse.quote(termo)}"
@@ -206,37 +247,6 @@ def buscar_tauste(page, termo: str, ref: float = 0.0):
     return None, None, None
 
 
-def buscar_shibata(page, termo: str, ref: float = 0.0):
-    try:
-        url = f"https://www.loja.shibata.com.br/busca?termo={urllib.parse.quote(termo)}"
-        page.goto(url, timeout=15000, wait_until="domcontentloaded")
-        page.wait_for_timeout(2800)
-        cards = page.evaluate("""() => {
-            const res = [];
-            document.querySelectorAll('app-product-card, [class*="product-card"], [class*="card-product"], a[href*="/produto/"]').forEach(el => {
-                const txt = (el.innerText || '').replace(/\\s+/g, ' ').trim();
-                const a = el.tagName === 'A' ? el : el.querySelector('a[href]');
-                if (txt.includes('R$') && txt.length > 8 && txt.length < 280) {
-                    res.push({text: txt, href: a ? a.getAttribute('href') : ''});
-                }
-            });
-            return res;
-        }""")
-        candidates = []
-        for c in cards:
-            price = extract_best_price_from_text(c["text"])
-            if price:
-                href = c["href"]
-                link = f"https://www.loja.shibata.com.br{href}" if href.startswith("/") else (href or url)
-                candidates.append((c["text"], price, link))
-        best = pick_best_candidate(candidates, termo, ref)
-        if best:
-            return best[0], best[1], best[2]
-    except Exception:
-        pass
-    return None, None, None
-
-
 def buscar_nagumo(page, termo: str, ref: float = 0.0):
     try:
         url = f"https://www.nagumo.com.br/busca?q={urllib.parse.quote_plus(termo)}"
@@ -263,6 +273,195 @@ def buscar_nagumo(page, termo: str, ref: float = 0.0):
     return None, None, None
 
 
+STORE_FETCHERS = {
+    "Tauste": buscar_tauste,
+    "Carrefour": buscar_carrefour,
+    "Nagumo": buscar_nagumo,
+}
+
+
+def update_product_price(
+    prod: dict,
+    menor_preco: float,
+    mercado: str,
+    link: str,
+    matched_title: str | None,
+    only_if_better_or_same_store: bool = False,
+):
+    ref = float(prod.get("preco_referencia") or 0)
+    current_price = prod.get("menor_preco_encontrado")
+    current_winner = prod.get("mercado_vencedor")
+    updated_at_raw = prod.get("atualizado_em")
+
+    if only_if_better_or_same_store and current_price is not None:
+        is_stale = False
+        if updated_at_raw:
+            try:
+                dt = datetime.fromisoformat(updated_at_raw.replace("Z", "+00:00"))
+                is_stale = (datetime.now(timezone.utc) - dt) >= timedelta(hours=20)
+            except ValueError:
+                is_stale = False
+        if (
+            not is_stale
+            and current_winner != mercado
+            and float(menor_preco) > float(current_price)
+        ):
+            return
+
+    desconto = ((ref - menor_preco) / ref) * 100 if ref > 0 else 0
+    super_oferta = desconto >= 50.0
+
+    update_payload = {
+        "menor_preco_encontrado": menor_preco,
+        "mercado_vencedor": mercado,
+        "link_oferta": link,
+        "matched_title": (matched_title or "")[:240] or None,
+        "super_oferta": super_oferta,
+        "atualizado_em": datetime.now(timezone.utc).isoformat(),
+    }
+    if current_price is not None:
+        update_payload["preco_anterior"] = current_price
+
+    supabase.table("radar_produtos").update(update_payload).eq("id", prod["id"]).execute()
+
+
+def update_sync_status(
+    supermarket: str,
+    status: str,
+    progress_current: int,
+    progress_total: int,
+    set_last_updated: bool = False,
+):
+    payload = {
+        "supermarket": supermarket,
+        "status": status,
+        "progress_current": progress_current,
+        "progress_total": progress_total,
+    }
+    if set_last_updated:
+        payload["last_updated_at"] = datetime.now(timezone.utc).isoformat()
+    supabase.table("radar_supermarket_sync").upsert(payload, on_conflict="supermarket").execute()
+
+
+def fetch_produtos_for_scope(only_favorites: bool = False, produto_id: str | None = None) -> list[dict]:
+    query = supabase.table("radar_produtos").select("*")
+    if produto_id:
+        query = query.eq("id", produto_id)
+    elif only_favorites:
+        query = query.eq("is_favorite", True)
+    else:
+        query = query.eq("monitorado", True)
+    return query.execute().data or []
+
+
+def run_favorites_mode(produto_id: str | None = None):
+    """Atualiza apenas os favoritos da Juliana (ou 1 item específico) com 1 worker sequencial."""
+    produtos = fetch_produtos_for_scope(only_favorites=not bool(produto_id), produto_id=produto_id)
+    if not produtos:
+        print("[FAVORITES] Nenhum item favorito encontrado.")
+        return
+
+    with sync_playwright() as p:
+        browser = p.chromium.launch(headless=True)
+        context = browser.new_context(
+            locale="pt-BR",
+            user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+        )
+        page = context.new_page()
+        otimizar_pagina(page)
+
+        for prod in produtos:
+            nome = prod["nome"]
+            ref = float(prod.get("preco_referencia") or 0)
+            exact_url = (prod.get("exact_url") or "").strip()
+            print(f"[FAVORITES] Buscando: {nome}...")
+
+            resultados = []
+            if exact_url:
+                preco, link, matched_title = scrape_exact_url(page, exact_url, ref)
+                if preco and preco > 0:
+                    store = infer_store_from_url(exact_url) or prod.get("mercado_vencedor") or "Tauste"
+                    resultados.append((preco, store, link, matched_title))
+
+            if not resultados:
+                for mercado in ACTIVE_STORES:
+                    fn = STORE_FETCHERS[mercado]
+                    preco, link, matched_title = fn(page, nome, ref)
+                    if preco and preco > 0:
+                        resultados.append((preco, mercado, link, matched_title))
+
+            if resultados:
+                menor_preco, mercado, link, matched_title = min(resultados, key=lambda x: x[0])
+                print(f"  -> Vencedor: {mercado} | R$ {menor_preco:.2f} | {(matched_title or '')[:60]}")
+                update_product_price(prod, menor_preco, mercado, link, matched_title)
+
+        browser.close()
+
+
+def run_store_mode(store_arg: str = "all"):
+    """Executa atualização em blocos por supermercado com progresso ao vivo em radar_supermarket_sync."""
+    stores = ACTIVE_STORES if store_arg == "all" else [store_arg]
+    produtos = fetch_produtos_for_scope(only_favorites=False)
+    total = len(produtos)
+
+    with sync_playwright() as p:
+        browser = p.chromium.launch(headless=True)
+        context = browser.new_context(
+            locale="pt-BR",
+            user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+        )
+        page = context.new_page()
+        otimizar_pagina(page)
+
+        for idx_store, store in enumerate(stores):
+            if store not in STORE_FETCHERS:
+                print(f"[STORE] Loja desconhecida ignorada: {store}")
+                continue
+
+            print(f"[STORE] Iniciando bloco {store} ({total} itens)...")
+            update_sync_status(store, "updating", 0, total)
+            fn = STORE_FETCHERS[store]
+
+            try:
+                for idx, prod in enumerate(produtos, start=1):
+                    nome = prod["nome"]
+                    ref = float(prod.get("preco_referencia") or 0)
+                    exact_url = (prod.get("exact_url") or "").strip()
+
+                    preco = link = matched_title = None
+                    if exact_url and infer_store_from_url(exact_url) == store:
+                        preco, link, matched_title = scrape_exact_url(page, exact_url, ref)
+
+                    if not preco:
+                        preco, link, matched_title = fn(page, nome, ref)
+
+                    if preco and preco > 0:
+                        print(f"  [{store} {idx}/{total}] {nome} -> R$ {preco:.2f}")
+                        update_product_price(
+                            prod,
+                            preco,
+                            store,
+                            link,
+                            matched_title,
+                            only_if_better_or_same_store=True,
+                        )
+                    else:
+                        print(f"  [{store} {idx}/{total}] {nome} -> não encontrado")
+
+                    update_sync_status(store, "updating", idx, total)
+
+                update_sync_status(store, "done", total, total, set_last_updated=True)
+                print(f"[STORE] Bloco {store} concluído!")
+            except Exception as exc:
+                print(f"[STORE] Erro no bloco {store}: {exc}")
+                update_sync_status(store, "error", 0, total)
+
+            if idx_store < len(stores) - 1:
+                time.sleep(3)
+
+        browser.close()
+
+
 def pode_rodar_geral() -> bool:
     res = (
         supabase.table("radar_execucoes")
@@ -283,6 +482,7 @@ def processar_execucao(execucao: dict):
     exec_id = execucao["id"]
     tipo = execucao.get("tipo") or "geral"
     produto_id = execucao.get("produto_id")
+    store_filter = execucao.get("store_filter") or "all"
 
     if tipo == "geral" and not pode_rodar_geral():
         print("Execução geral bloqueada: intervalo mínimo de 8 horas não atingido.")
@@ -296,79 +496,14 @@ def processar_execucao(execucao: dict):
     ).execute()
 
     try:
-        if tipo == "individual" and produto_id:
-            produtos = (
-                supabase.table("radar_produtos")
-                .select("*")
-                .eq("id", produto_id)
-                .execute()
-                .data
-                or []
-            )
+        if tipo == "favoritos":
+            run_favorites_mode()
+        elif tipo == "individual" and produto_id:
+            run_favorites_mode(produto_id=produto_id)
+        elif tipo == "bloco":
+            run_store_mode(store_filter)
         else:
-            produtos = (
-                supabase.table("radar_produtos")
-                .select("*")
-                .eq("monitorado", True)
-                .execute()
-                .data
-                or []
-            )
-
-        if produtos:
-            with sync_playwright() as p:
-                browser = p.chromium.launch(headless=True)
-                context = browser.new_context(
-                    locale="pt-BR",
-                    user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
-                )
-                page = context.new_page()
-                otimizar_pagina(page)
-
-                for prod in produtos:
-                    nome = prod["nome"]
-                    ref = float(prod["preco_referencia"] or 0)
-                    print(f"[{tipo.upper()}] Buscando: {nome}...")
-
-                    resultados = []
-                    for fn, mercado in [
-                        (buscar_carrefour, "Carrefour"),
-                        (buscar_tauste, "Tauste"),
-                        (buscar_shibata, "Shibata"),
-                        (buscar_nagumo, "Nagumo"),
-                    ]:
-                        preco, link, matched_title = fn(page, nome, ref)
-                        if preco and preco > 0:
-                            resultados.append((preco, mercado, link, matched_title))
-
-                    if resultados:
-                        menor_preco, mercado, link, matched_title = min(
-                            resultados, key=lambda x: x[0]
-                        )
-                        print(f"  -> Vencedor: {mercado} | R$ {menor_preco:.2f} | {matched_title[:60]}")
-                        desconto = ((ref - menor_preco) / ref) * 100 if ref > 0 else 0
-                        super_oferta = desconto >= 50.0
-
-                        update_payload = {
-                            "menor_preco_encontrado": menor_preco,
-                            "mercado_vencedor": mercado,
-                            "link_oferta": link,
-                            "super_oferta": super_oferta,
-                            "atualizado_em": datetime.now(timezone.utc).isoformat(),
-                        }
-                        if (
-                            "preco_anterior" in prod
-                            and prod.get("menor_preco_encontrado") is not None
-                        ):
-                            update_payload["preco_anterior"] = prod[
-                                "menor_preco_encontrado"
-                            ]
-
-                        supabase.table("radar_produtos").update(
-                            update_payload
-                        ).eq("id", prod["id"]).execute()
-
-                browser.close()
+            run_store_mode("all")
 
         supabase.table("radar_execucoes").update(
             {
@@ -387,21 +522,47 @@ def processar_execucao(execucao: dict):
         ).eq("id", exec_id).execute()
 
 
+def parse_args():
+    parser = argparse.ArgumentParser(description="Radar Ofertas V2 Worker")
+    parser.add_argument(
+        "--mode",
+        choices=["daemon", "favorites", "store"],
+        default="daemon",
+        help="Modo de execução: daemon (polling), favorites (favoritos) ou store (bloco por loja)",
+    )
+    parser.add_argument(
+        "--store",
+        choices=["Tauste", "Carrefour", "Nagumo", "all"],
+        default="all",
+        help="Supermercado alvo quando --mode store",
+    )
+    return parser.parse_args()
+
+
 if __name__ == "__main__":
-    print("Radar Worker (4 Mercados + Trava 8h) ativo...")
-    while True:
-        try:
-            res = (
-                supabase.table("radar_execucoes")
-                .select("*")
-                .eq("status", "pendente")
-                .order("criado_em")
-                .limit(1)
-                .execute()
-            )
-            if res.data:
-                processar_execucao(res.data[0])
-        except Exception as exc:
-            print(f"Erro transitório no polling do Supabase: {exc}")
-            time.sleep(5)
-        time.sleep(4)
+    args = parse_args()
+
+    if args.mode == "favorites":
+        print("Radar Worker V2 — Modo Favoritos...")
+        run_favorites_mode()
+    elif args.mode == "store":
+        print(f"Radar Worker V2 — Modo Bloco ({args.store})...")
+        run_store_mode(args.store)
+    else:
+        print("Radar Worker V2 (Daemon: Tauste, Carrefour, Nagumo + Favoritos) ativo...")
+        while True:
+            try:
+                res = (
+                    supabase.table("radar_execucoes")
+                    .select("*")
+                    .eq("status", "pendente")
+                    .order("criado_em")
+                    .limit(1)
+                    .execute()
+                )
+                if res.data:
+                    processar_execucao(res.data[0])
+            except Exception as exc:
+                print(f"Erro transitório no polling do Supabase: {exc}")
+                time.sleep(5)
+            time.sleep(4)
