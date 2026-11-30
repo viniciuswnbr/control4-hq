@@ -127,5 +127,17 @@
     "diretorio_local": "C:\\Users\\shev\\Documents\\noticiapositiva-bot",
     "comando_start": "python main.py",
     "instrucoes_fallback": "Automação de carrosséis 4:5 em Python e Gemini API."
+  },
+  {
+    "slug": "reflexoes-studio",
+    "agent_ids": ["reflexoes-studio"],
+    "nome": "Reflexões Studio",
+    "tipo": "local",
+    "modo": "script",
+    "porta": null,
+    "url_destino": "",
+    "diretorio_local": "C:\\Users\\shev\\Documents\\reflexoes-studio",
+    "comando_start": "python main.py",
+    "instrucoes_fallback": "Estúdio local de produção de reflexões e vídeos em C:\\Users\\shev\\Documents\\reflexoes-studio."
   }
 ]
