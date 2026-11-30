@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ArrowDownRight,
   ArrowUpRight,
+  BarChart3,
   CheckCircle2,
   ExternalLink,
   Flame,
@@ -11,6 +12,7 @@ import {
   ShoppingBasket,
   Star,
   Store,
+  Trophy,
   Truck,
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
@@ -37,6 +39,13 @@ interface RadarSupermarketSync {
   next_scheduled_hint?: string | null;
 }
 
+interface StorePriceEntry {
+  price: number;
+  link?: string | null;
+  matched_title?: string | null;
+  updated_at?: string | null;
+}
+
 interface RadarProduto {
   id: string;
   nome?: string | null;
@@ -58,6 +67,7 @@ interface RadarProduto {
   loja?: string | null;
   link_oferta?: string | null;
   atualizado_em?: string | null;
+  prices_by_store?: Record<string, StorePriceEntry> | null;
 }
 
 interface DeliveryShortcut {
@@ -69,6 +79,7 @@ interface DeliveryShortcut {
 }
 
 const SUPERMARKETS_ORDER = ['Tauste', 'Carrefour', 'Nagumo'] as const;
+type StoreName = (typeof SUPERMARKETS_ORDER)[number];
 
 const DEFAULT_SYNC_ROWS: RadarSupermarketSync[] = [
   { supermarket: 'Tauste', status: 'idle', progress_current: 0, progress_total: 0, next_scheduled_hint: '08:30' },
@@ -107,7 +118,7 @@ const DELIVERY_SHORTCUTS: DeliveryShortcut[] = [
   },
 ];
 
-const STALE_EXECUCAO_MS = 5 * 60 * 1000;
+const STALE_EXECUCAO_MS = 10 * 60 * 1000;
 
 const brlFormatter = new Intl.NumberFormat('pt-BR', {
   style: 'currency',
@@ -125,6 +136,12 @@ function formatHourMinute(isoDate?: string | null): string {
   return dt.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
 }
 
+function isUpdatedRecently(isoDate?: string | null): boolean {
+  if (!isoDate) return false;
+  const dt = new Date(isoDate).getTime();
+  return Number.isFinite(dt) && Date.now() - dt < 5 * 60 * 1000;
+}
+
 function getProdutoNome(item: RadarProduto): string {
   return item.nome || item.produto || item.nome_produto || 'Produto';
 }
@@ -137,6 +154,85 @@ function getMercadoNome(item: RadarProduto): string | null {
     item.loja ||
     null
   );
+}
+
+function getStoreEntries(item: RadarProduto): Record<StoreName, StorePriceEntry | null> {
+  const result: Record<StoreName, StorePriceEntry | null> = {
+    Tauste: null,
+    Carrefour: null,
+    Nagumo: null,
+  };
+
+  if (item.prices_by_store && typeof item.prices_by_store === 'object') {
+    for (const store of SUPERMARKETS_ORDER) {
+      const entry = item.prices_by_store[store];
+      if (entry && typeof entry.price === 'number' && entry.price > 0) {
+        result[store] = entry;
+      }
+    }
+  }
+
+  // Fallback para itens antigos que ainda não têm prices_by_store populado
+  const winner = getMercadoNome(item);
+  if (
+    winner &&
+    (SUPERMARKETS_ORDER as readonly string[]).includes(winner) &&
+    !result[winner as StoreName] &&
+    item.menor_preco_encontrado !== null &&
+    item.menor_preco_encontrado !== undefined
+  ) {
+    result[winner as StoreName] = {
+      price: Number(item.menor_preco_encontrado),
+      link: item.link_oferta || item.exact_url || null,
+      matched_title: item.matched_title || null,
+      updated_at: item.atualizado_em || null,
+    };
+  }
+
+  return result;
+}
+
+function getComparisonSummary(item: RadarProduto): {
+  cheapestStore: StoreName | null;
+  cheapestPrice: number | null;
+  highestPrice: number | null;
+  savingsVsHighest: number | null;
+  entries: Record<StoreName, StorePriceEntry | null>;
+} {
+  const entries = getStoreEntries(item);
+  const priced = SUPERMARKETS_ORDER
+    .map((store) => ({ store, entry: entries[store] }))
+    .filter((x): x is { store: StoreName; entry: StorePriceEntry } => x.entry !== null);
+
+  if (priced.length === 0) {
+    const fallbackPrice =
+      item.menor_preco_encontrado !== null && item.menor_preco_encontrado !== undefined
+        ? Number(item.menor_preco_encontrado)
+        : null;
+    const fallbackStore = getMercadoNome(item);
+    return {
+      cheapestStore:
+        fallbackStore && (SUPERMARKETS_ORDER as readonly string[]).includes(fallbackStore)
+          ? (fallbackStore as StoreName)
+          : null,
+      cheapestPrice: fallbackPrice,
+      highestPrice: fallbackPrice,
+      savingsVsHighest: null,
+      entries,
+    };
+  }
+
+  const minItem = priced.reduce((a, b) => (b.entry.price < a.entry.price ? b : a));
+  const maxItem = priced.reduce((a, b) => (b.entry.price > a.entry.price ? b : a));
+  const savings = priced.length >= 2 ? maxItem.entry.price - minItem.entry.price : null;
+
+  return {
+    cheapestStore: minItem.store,
+    cheapestPrice: minItem.entry.price,
+    highestPrice: maxItem.entry.price,
+    savingsVsHighest: savings !== null && savings > 0.01 ? savings : null,
+    entries,
+  };
 }
 
 function getPrecoAnterior(item: RadarProduto): number {
@@ -183,7 +279,7 @@ function sortByDesconto(items: RadarProduto[]): RadarProduto[] {
 
 export function RadarOfertas() {
   const [mainTab, setMainTab] = useState<'favoritos' | 'catalogo' | 'delivery'>('favoritos');
-  const [storeFilter, setStoreFilter] = useState<'Todos' | 'Tauste' | 'Carrefour' | 'Nagumo'>('Todos');
+  const [storeFilter, setStoreFilter] = useState<'Todos' | StoreName>('Todos');
   const [categoryFilter, setCategoryFilter] = useState<string>('Todas');
   const [onlyPromocoes, setOnlyPromocoes] = useState(false);
 
@@ -193,10 +289,13 @@ export function RadarOfertas() {
 
   const [favoritesExecStatus, setFavoritesExecStatus] = useState<string | null>(null);
   const [submittingFavorites, setSubmittingFavorites] = useState(false);
-  const [togglingFavId, setTogglingFavId] = useState<string | null>(null);
 
+  const [blockAllExecStatus, setBlockAllExecStatus] = useState<string | null>(null);
+  const [submittingBlockAll, setSubmittingBlockAll] = useState(false);
+
+  const [togglingFavId, setTogglingFavId] = useState<string | null>(null);
   const [showSuccessBanner, setShowSuccessBanner] = useState(false);
-  const [successMessage, setSuccessMessage] = useState('Preços dos favoritos atualizados!');
+  const [successMessage, setSuccessMessage] = useState('Preços atualizados com sucesso!');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const loadProdutos = useCallback(async () => {
@@ -214,9 +313,7 @@ export function RadarOfertas() {
   }, []);
 
   const loadSyncStatus = useCallback(async () => {
-    const { data } = await supabase
-      .from('radar_supermarket_sync')
-      .select('*');
+    const { data } = await supabase.from('radar_supermarket_sync').select('*');
 
     if (data && data.length > 0) {
       const byName = new Map<string, RadarSupermarketSync>(
@@ -231,23 +328,38 @@ export function RadarOfertas() {
     }
   }, []);
 
-  const loadLatestFavoritesExec = useCallback(async () => {
+  const loadLatestExecucoes = useCallback(async () => {
     const { data } = await supabase
       .from('radar_execucoes')
       .select('*')
-      .eq('tipo', 'favoritos')
+      .in('tipo', ['favoritos', 'bloco', 'sync_all'])
       .order('criado_em', { ascending: false })
-      .limit(1);
+      .limit(10);
 
-    if (data && data.length > 0) {
-      const latest = data[0] as RadarExecucao;
-      const ts = getExecucaoTimestamp(latest);
+    if (!data) return;
+    const rows = data as RadarExecucao[];
+
+    const latestFav = rows.find((r) => r.tipo === 'favoritos');
+    if (latestFav) {
+      const ts = getExecucaoTimestamp(latestFav);
       const ageMs = ts ? Date.now() - new Date(ts).getTime() : 0;
       const isFresh = Number.isFinite(ageMs) && ageMs < STALE_EXECUCAO_MS;
-      if (isFresh && (latest.status === 'pendente' || latest.status === 'rodando')) {
-        setFavoritesExecStatus(latest.status);
+      if (isFresh && (latestFav.status === 'pendente' || latestFav.status === 'rodando')) {
+        setFavoritesExecStatus(latestFav.status);
       } else {
         setFavoritesExecStatus(null);
+      }
+    }
+
+    const latestBlock = rows.find((r) => r.tipo === 'bloco' || r.tipo === 'sync_all');
+    if (latestBlock) {
+      const ts = getExecucaoTimestamp(latestBlock);
+      const ageMs = ts ? Date.now() - new Date(ts).getTime() : 0;
+      const isFresh = Number.isFinite(ageMs) && ageMs < STALE_EXECUCAO_MS;
+      if (isFresh && (latestBlock.status === 'pendente' || latestBlock.status === 'rodando')) {
+        setBlockAllExecStatus(latestBlock.status);
+      } else {
+        setBlockAllExecStatus(null);
       }
     }
   }, []);
@@ -272,10 +384,10 @@ export function RadarOfertas() {
   }, []);
 
   useEffect(() => {
-    void Promise.all([loadProdutos(), loadSyncStatus(), loadLatestFavoritesExec()]);
+    void Promise.all([loadProdutos(), loadSyncStatus(), loadLatestExecucoes()]);
 
     const channel = supabase
-      .channel('radar-ofertas-v2-realtime')
+      .channel('radar-ofertas-v2-1-realtime')
       .on(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'radar_execucoes' },
@@ -295,6 +407,22 @@ export function RadarOfertas() {
             } else if (row.status === 'erro') {
               setFavoritesExecStatus(null);
               setErrorMsg('Erro ao atualizar preços dos favoritos.');
+            }
+            return;
+          }
+
+          if (row.tipo === 'bloco' || row.tipo === 'sync_all') {
+            if (row.status === 'pendente' || row.status === 'rodando') {
+              setBlockAllExecStatus(row.status);
+              setShowSuccessBanner(false);
+            } else if (row.status === 'concluido') {
+              setBlockAllExecStatus(null);
+              setSuccessMessage('3 supermercados atualizados em blocos com sucesso!');
+              setShowSuccessBanner(true);
+              void Promise.all([loadSyncStatus(), loadProdutos()]);
+            } else if (row.status === 'erro') {
+              setBlockAllExecStatus(null);
+              setErrorMsg('Erro ao atualizar blocos dos supermercados.');
             }
           }
         }
@@ -318,7 +446,27 @@ export function RadarOfertas() {
     return () => {
       void supabase.removeChannel(channel);
     };
-  }, [loadProdutos, loadSyncStatus, loadLatestFavoritesExec]);
+  }, [loadProdutos, loadSyncStatus, loadLatestExecucoes]);
+
+  const anyStoreUpdating = useMemo(
+    () => syncList.some((s) => s.status === 'updating'),
+    [syncList]
+  );
+
+  const isUpdatingBlockAll =
+    submittingBlockAll ||
+    blockAllExecStatus === 'pendente' ||
+    blockAllExecStatus === 'rodando' ||
+    anyStoreUpdating;
+
+  // Polling leve a cada 4 segundos enquanto algum mercado estiver em updating ou bloco rodando
+  useEffect(() => {
+    if (!isUpdatingBlockAll) return;
+    const interval = window.setInterval(() => {
+      void Promise.all([loadSyncStatus(), loadProdutos()]);
+    }, 4000);
+    return () => window.clearInterval(interval);
+  }, [isUpdatingBlockAll, loadSyncStatus, loadProdutos]);
 
   useEffect(() => {
     if (favoritesExecStatus !== 'pendente') return;
@@ -330,6 +478,17 @@ export function RadarOfertas() {
     }, 30000);
     return () => window.clearTimeout(timer);
   }, [favoritesExecStatus]);
+
+  useEffect(() => {
+    if (blockAllExecStatus !== 'pendente') return;
+    const timer = window.setTimeout(() => {
+      setBlockAllExecStatus(null);
+      setErrorMsg(
+        'O worker local não iniciou os blocos em 30s. Verifique se o radar_worker.py está ativo.'
+      );
+    }, 30000);
+    return () => window.clearTimeout(timer);
+  }, [blockAllExecStatus]);
 
   const favoritos = useMemo(
     () => produtos.filter((item) => Boolean(item.is_favorite)),
@@ -347,8 +506,8 @@ export function RadarOfertas() {
   const catalogoFiltrado = useMemo(() => {
     return produtos.filter((item) => {
       if (storeFilter !== 'Todos') {
-        const mercado = getMercadoNome(item);
-        if (mercado !== storeFilter) return false;
+        const comp = getComparisonSummary(item);
+        if (comp.cheapestStore !== storeFilter) return false;
       }
       if (categoryFilter !== 'Todas') {
         if ((item.category || 'Mercearia') !== categoryFilter) return false;
@@ -360,6 +519,37 @@ export function RadarOfertas() {
       return true;
     });
   }, [produtos, storeFilter, categoryFilter, onlyPromocoes]);
+
+  // Resumo Comparativo Hoje: vitórias por loja + valor total da cesta por mercado
+  const resumoComparativo = useMemo(() => {
+    const wins: Record<StoreName, number> = { Tauste: 0, Carrefour: 0, Nagumo: 0 };
+    const basketTotal: Record<StoreName, number> = { Tauste: 0, Carrefour: 0, Nagumo: 0 };
+    const basketCount: Record<StoreName, number> = { Tauste: 0, Carrefour: 0, Nagumo: 0 };
+
+    produtos.forEach((item) => {
+      const comp = getComparisonSummary(item);
+      if (comp.cheapestStore) {
+        wins[comp.cheapestStore] += 1;
+      }
+      for (const store of SUPERMARKETS_ORDER) {
+        const entry = comp.entries[store];
+        if (entry) {
+          basketTotal[store] += entry.price;
+          basketCount[store] += 1;
+        }
+      }
+    });
+
+    const rankedStores = [...SUPERMARKETS_ORDER].sort((a, b) => wins[b] - wins[a]);
+    return { wins, basketTotal, basketCount, rankedStores };
+  }, [produtos]);
+
+  const activeBlockProgress = useMemo(() => {
+    const idx = syncList.findIndex((s) => s.status === 'updating');
+    if (idx === -1) return null;
+    const current = syncList[idx];
+    return `Bloco ${idx + 1}/3: ${current.supermarket} (${current.progress_current}/${current.progress_total})...`;
+  }, [syncList]);
 
   const handleAtualizarFavoritos = async () => {
     setErrorMsg(null);
@@ -382,6 +572,27 @@ export function RadarOfertas() {
     }
 
     setFavoritesExecStatus('pendente');
+  };
+
+  const handleAtualizarTresSupermercados = async () => {
+    setErrorMsg(null);
+    setShowSuccessBanner(false);
+    setSubmittingBlockAll(true);
+
+    const { error } = await supabase.from('radar_execucoes').insert({
+      tipo: 'bloco',
+      store_filter: 'all',
+      status: 'pendente',
+    });
+
+    setSubmittingBlockAll(false);
+
+    if (error) {
+      setErrorMsg(`Erro ao iniciar atualização dos 3 supermercados: ${error.message}`);
+      return;
+    }
+
+    setBlockAllExecStatus('pendente');
   };
 
   const handleToggleFavorite = async (item: RadarProduto) => {
@@ -416,18 +627,15 @@ export function RadarOfertas() {
   const renderProductRow = (item: RadarProduto) => {
     const nome = getProdutoNome(item);
     const precoAnterior = getPrecoAnterior(item);
-    const precoAtual =
-      item.menor_preco_encontrado !== null &&
-      item.menor_preco_encontrado !== undefined
-        ? Number(item.menor_preco_encontrado)
-        : null;
+    const comp = getComparisonSummary(item);
+    const precoAtual = comp.cheapestPrice;
+    const mercado = comp.cheapestStore;
+
     const { valor: descontoValor, percentual: descontoPct } = getDescontoInfo(item);
-    const mercado = getMercadoNome(item);
     const isFav = Boolean(item.is_favorite);
     const isPromocao = descontoValor !== null && descontoValor > 0;
     const isSuperOferta =
       Boolean(item.super_oferta) || (descontoPct !== null && descontoPct >= 50);
-    const offerHref = item.link_oferta || item.exact_url || null;
 
     return (
       <div
@@ -436,21 +644,65 @@ export function RadarOfertas() {
           isSuperOferta ? 'is-super-oferta' : isPromocao ? 'is-promo' : ''
         }`}
       >
-        {/* Produto & Título Real Raspado */}
+        {/* Produto, Selo Mais Barato & Comparativo das 3 Lojas */}
         <div className="radar-cell radar-cell-product">
           <div className="radar-product-top">
             <span className="radar-cell-title">{nome}</span>
             {item.category && <span className="radar-category-chip">{item.category}</span>}
           </div>
+
+          {mercado && precoAtual !== null && (
+            <div className="radar-winner-banner">
+              <span className="radar-winner-pill">
+                <Trophy size={13} />
+                Mais barato: {mercado} — {formatBRL(precoAtual)}
+              </span>
+              {comp.savingsVsHighest !== null && (
+                <span className="radar-savings-note">
+                  Economia de {formatBRL(comp.savingsVsHighest)} frente ao maior preço
+                </span>
+              )}
+            </div>
+          )}
+
+          {/* Pílulas comparativas das 3 lojas */}
+          <div className="radar-compare-pills">
+            {SUPERMARKETS_ORDER.map((store) => {
+              const entry = comp.entries[store];
+              const isCheapest = mercado === store && entry !== null;
+              if (!entry) {
+                return (
+                  <span key={store} className="radar-store-pill is-missing">
+                    {store}: —
+                  </span>
+                );
+              }
+              const href = entry.link || item.link_oferta || item.exact_url;
+              return href ? (
+                <a
+                  key={store}
+                  href={href}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className={`radar-store-pill ${isCheapest ? 'is-cheapest' : ''}`}
+                  title={entry.matched_title || `Ver ${nome} no ${store}`}
+                >
+                  {store}: {formatBRL(entry.price)} <ExternalLink size={11} />
+                </a>
+              ) : (
+                <span
+                  key={store}
+                  className={`radar-store-pill ${isCheapest ? 'is-cheapest' : ''}`}
+                >
+                  {store}: {formatBRL(entry.price)}
+                </span>
+              );
+            })}
+          </div>
+
           {item.matched_title && (
             <span className="radar-matched-title" title={item.matched_title}>
               {item.matched_title}
-            </span>
-          )}
-          {item.atualizado_em && (
-            <span className="radar-cell-date">
-              Atualizado em {new Date(item.atualizado_em).toLocaleDateString('pt-BR')} às{' '}
-              {formatHourMinute(item.atualizado_em)}
             </span>
           )}
         </div>
@@ -463,9 +715,9 @@ export function RadarOfertas() {
           </span>
         </div>
 
-        {/* Preço Atual */}
+        {/* Menor Preço */}
         <div className="radar-cell">
-          <span className="radar-mobile-label">Preço Atual</span>
+          <span className="radar-mobile-label">Menor Preço</span>
           {precoAtual !== null ? (
             <span className={`radar-val-current ${isPromocao ? 'is-lower' : ''}`}>
               {formatBRL(precoAtual)}
@@ -475,9 +727,9 @@ export function RadarOfertas() {
           )}
         </div>
 
-        {/* Desconto */}
+        {/* Desconto vs Referência */}
         <div className="radar-cell">
-          <span className="radar-mobile-label">Economia</span>
+          <span className="radar-mobile-label">Vs. Referência</span>
           {descontoValor !== null && descontoPct !== null ? (
             descontoValor > 0 ? (
               <span
@@ -496,29 +748,6 @@ export function RadarOfertas() {
             ) : (
               <span className="radar-discount-badge is-neutral">Sem alteração</span>
             )
-          ) : (
-            <span className="radar-val-pending">—</span>
-          )}
-        </div>
-
-        {/* Supermercado + Link */}
-        <div className="radar-cell">
-          <span className="radar-mobile-label">Supermercado</span>
-          {mercado ? (
-            <div className="radar-market-wrap">
-              <span className="radar-market-badge">{mercado}</span>
-              {offerHref && (
-                <a
-                  href={offerHref}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="radar-link-mini"
-                  title="Abrir produto no supermercado"
-                >
-                  Ver <ExternalLink size={12} />
-                </a>
-              )}
-            </div>
           ) : (
             <span className="radar-val-pending">—</span>
           )}
@@ -595,7 +824,7 @@ export function RadarOfertas() {
         </header>
 
         {/* Mensagens Globais */}
-        {showSuccessBanner && !isUpdatingFavorites && (
+        {showSuccessBanner && !isUpdatingFavorites && !isUpdatingBlockAll && (
           <div className="radar-status-banner radar-status-success" role="status">
             <CheckCircle2 size={18} style={{ flexShrink: 0 }} />
             <span>{successMessage}</span>
@@ -635,7 +864,7 @@ export function RadarOfertas() {
                 <div className="radar-status-banner radar-status-running" role="status">
                   <Loader2 size={18} className="radar-spinner" />
                   <span>
-                    Consultando apenas seus {favoritos.length} itens favoritos nos supermercados...
+                    Consultando apenas seus {favoritos.length} itens favoritos nos 3 supermercados...
                   </span>
                 </div>
               )}
@@ -666,12 +895,11 @@ export function RadarOfertas() {
               </div>
             ) : (
               <div className="radar-table-card">
-                <div className="radar-table-header">
-                  <span>Produto</span>
+                <div className="radar-table-header radar-table-header-v21">
+                  <span>Produto & Comparativo (3 Mercados)</span>
                   <span>Referência</span>
-                  <span>Preço Atual</span>
-                  <span>Economia</span>
-                  <span>Supermercado</span>
+                  <span>Menor Preço</span>
+                  <span>Vs. Referência</span>
                   <span className="radar-col-actions">Favorito</span>
                 </div>
                 <div className="radar-table-body">{favoritos.map(renderProductRow)}</div>
@@ -683,59 +911,120 @@ export function RadarOfertas() {
         {/* ABA 2: 🏪 LISTA TOTAL POR SUPERMERCADO */}
         {mainTab === 'catalogo' && (
           <section className="radar-section">
-            {/* Barra de Status por Mercado (Tempo Real) */}
-            <div className="radar-sync-grid" aria-label="Status de atualização por supermercado">
-              {syncList.map((sync) => {
-                const isUpdating = sync.status === 'updating';
-                const isDone = sync.status === 'done';
-                const isError = sync.status === 'error';
-                const hora = formatHourMinute(sync.last_updated_at);
+            {/* Botão Global + Barra de Status por Mercado (Tempo Real) */}
+            <div className="radar-toolbar-card">
+              <button
+                type="button"
+                className="radar-primary-btn"
+                onClick={handleAtualizarTresSupermercados}
+                disabled={isUpdatingBlockAll}
+              >
+                {isUpdatingBlockAll ? (
+                  <>
+                    <Loader2 size={19} className="radar-spinner" />
+                    {activeBlockProgress || 'Atualizando 3 Supermercados (Bloco a Bloco)...'}
+                  </>
+                ) : (
+                  <>
+                    <RefreshCw size={18} />
+                    🔄 Atualizar 3 Supermercados (Bloco a Bloco)
+                  </>
+                )}
+              </button>
 
-                return (
-                  <div
-                    key={sync.supermarket}
-                    className={`radar-sync-card ${
-                      isUpdating
-                        ? 'is-updating'
-                        : isDone
-                          ? 'is-done'
-                          : isError
-                            ? 'is-error'
-                            : 'is-idle'
-                    }`}
-                  >
-                    <div className="radar-sync-top">
-                      <span className="radar-sync-name">{sync.supermarket}</span>
-                      {sync.next_scheduled_hint && !isUpdating && (
-                        <span className="radar-sync-hint">Bloco {sync.next_scheduled_hint}</span>
-                      )}
-                    </div>
+              <div className="radar-sync-grid" aria-label="Status de atualização por supermercado">
+                {syncList.map((sync) => {
+                  const isUpdating = sync.status === 'updating';
+                  const isDone = sync.status === 'done';
+                  const isError = sync.status === 'error';
+                  const hora = formatHourMinute(sync.last_updated_at);
+                  const recent = isUpdatedRecently(sync.last_updated_at);
 
-                    <div className="radar-sync-status">
-                      {isUpdating ? (
-                        <>
-                          <Loader2 size={14} className="radar-spinner" />
-                          <span>
-                            Atualizando ({sync.progress_current}/{sync.progress_total})...
-                          </span>
-                        </>
-                      ) : isDone && hora ? (
-                        <span>✅ Atualizado às {hora}</span>
-                      ) : isError ? (
-                        <span>⚠️ Erro no último bloco</span>
-                      ) : (
-                        <span>⏳ Aguardando próximo bloco</span>
-                      )}
+                  return (
+                    <div
+                      key={sync.supermarket}
+                      className={`radar-sync-card ${
+                        isUpdating
+                          ? 'is-updating'
+                          : isDone
+                            ? 'is-done'
+                            : isError
+                              ? 'is-error'
+                              : 'is-idle'
+                      }`}
+                    >
+                      <div className="radar-sync-top">
+                        <span className="radar-sync-name">{sync.supermarket}</span>
+                        {sync.next_scheduled_hint && !isUpdating && (
+                          <span className="radar-sync-hint">Bloco {sync.next_scheduled_hint}</span>
+                        )}
+                      </div>
+
+                      <div className="radar-sync-status">
+                        {isUpdating ? (
+                          <>
+                            <Loader2 size={14} className="radar-spinner" />
+                            <span>
+                              Atualizando ({sync.progress_current}/{sync.progress_total})...
+                            </span>
+                          </>
+                        ) : isDone && recent ? (
+                          <span>✅ Atualizado agora</span>
+                        ) : isDone && hora ? (
+                          <span>✅ Atualizado às {hora}</span>
+                        ) : isError ? (
+                          <span>⚠️ Erro no último bloco</span>
+                        ) : (
+                          <span>⏳ Aguardando próximo bloco</span>
+                        )}
+                      </div>
                     </div>
-                  </div>
-                );
-              })}
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Card Resumo Comparativo Hoje */}
+            <div className="radar-summary-card">
+              <div className="radar-summary-header">
+                <BarChart3 size={17} color="#1d4ed8" />
+                <span>📊 Resumo Comparativo Hoje</span>
+              </div>
+
+              <p className="radar-summary-wins">
+                {resumoComparativo.rankedStores
+                  .map(
+                    (store) =>
+                      `${store} vence em ${resumoComparativo.wins[store]} ${
+                        resumoComparativo.wins[store] === 1 ? 'item' : 'itens'
+                      }`
+                  )
+                  .join(' • ')}
+              </p>
+
+              <div className="radar-basket-grid">
+                {SUPERMARKETS_ORDER.map((store) => {
+                  const total = resumoComparativo.basketTotal[store];
+                  const count = resumoComparativo.basketCount[store];
+                  return (
+                    <div key={store} className="radar-basket-chip">
+                      <span className="radar-basket-store">{store}</span>
+                      <span className="radar-basket-val">
+                        {count > 0 ? formatBRL(total) : '—'}
+                      </span>
+                      <span className="radar-basket-count">
+                        {count}/{produtos.length} itens
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
             </div>
 
             {/* Filtros por Supermercado, Categoria e Só Promoção */}
             <div className="radar-filters-card">
               <div className="radar-filter-group">
-                <span className="radar-filter-label">Supermercado</span>
+                <span className="radar-filter-label">Mais barato em</span>
                 <div className="radar-chip-row">
                   {(['Todos', 'Tauste', 'Carrefour', 'Nagumo'] as const).map((store) => (
                     <button
@@ -800,12 +1089,11 @@ export function RadarOfertas() {
               </div>
             ) : (
               <div className="radar-table-card">
-                <div className="radar-table-header">
-                  <span>Produto</span>
+                <div className="radar-table-header radar-table-header-v21">
+                  <span>Produto & Comparativo (3 Mercados)</span>
                   <span>Referência</span>
-                  <span>Preço Atual</span>
-                  <span>Economia</span>
-                  <span>Supermercado</span>
+                  <span>Menor Preço</span>
+                  <span>Vs. Referência</span>
                   <span className="radar-col-actions">Favorito</span>
                 </div>
                 <div className="radar-table-body">

@@ -1,4 +1,5 @@
 import argparse
+import gc
 import os
 import re
 import time
@@ -282,47 +283,64 @@ STORE_FETCHERS = {
 
 def update_product_price(
     prod: dict,
-    menor_preco: float,
+    preco_encontrado: float,
     mercado: str,
     link: str,
     matched_title: str | None,
-    only_if_better_or_same_store: bool = False,
 ):
+    now_iso = datetime.now(timezone.utc).isoformat()
     ref = float(prod.get("preco_referencia") or 0)
     current_price = prod.get("menor_preco_encontrado")
-    current_winner = prod.get("mercado_vencedor")
-    updated_at_raw = prod.get("atualizado_em")
 
-    if only_if_better_or_same_store and current_price is not None:
-        is_stale = False
-        if updated_at_raw:
-            try:
-                dt = datetime.fromisoformat(updated_at_raw.replace("Z", "+00:00"))
-                is_stale = (datetime.now(timezone.utc) - dt) >= timedelta(hours=20)
-            except ValueError:
-                is_stale = False
-        if (
-            not is_stale
-            and current_winner != mercado
-            and float(menor_preco) > float(current_price)
-        ):
-            return
+    prices_by_store = dict(prod.get("prices_by_store") or {})
+    prices_by_store[mercado] = {
+        "price": round(float(preco_encontrado), 2),
+        "link": link,
+        "matched_title": (matched_title or "")[:240] or None,
+        "updated_at": now_iso,
+    }
+    prod["prices_by_store"] = prices_by_store
+
+    valid_entries = [
+        (store_name, entry)
+        for store_name, entry in prices_by_store.items()
+        if isinstance(entry, dict) and isinstance(entry.get("price"), (int, float)) and entry["price"] > 0
+    ]
+
+    if valid_entries:
+        best_store, best_entry = min(valid_entries, key=lambda kv: float(kv[1]["price"]))
+        menor_preco = float(best_entry["price"])
+        best_link = best_entry.get("link") or link
+        best_title = best_entry.get("matched_title") or matched_title
+    else:
+        best_store = mercado
+        menor_preco = float(preco_encontrado)
+        best_link = link
+        best_title = matched_title
 
     desconto = ((ref - menor_preco) / ref) * 100 if ref > 0 else 0
     super_oferta = desconto >= 50.0
 
     update_payload = {
         "menor_preco_encontrado": menor_preco,
-        "mercado_vencedor": mercado,
-        "link_oferta": link,
-        "matched_title": (matched_title or "")[:240] or None,
+        "mercado_vencedor": best_store,
+        "link_oferta": best_link,
+        "matched_title": (best_title or "")[:240] or None,
         "super_oferta": super_oferta,
-        "atualizado_em": datetime.now(timezone.utc).isoformat(),
+        "atualizado_em": now_iso,
+        "prices_by_store": prices_by_store,
     }
-    if current_price is not None:
+    if current_price is not None and float(current_price) != menor_preco:
         update_payload["preco_anterior"] = current_price
 
-    supabase.table("radar_produtos").update(update_payload).eq("id", prod["id"]).execute()
+    try:
+        supabase.table("radar_produtos").update(update_payload).eq("id", prod["id"]).execute()
+    except Exception as exc:
+        if "prices_by_store" in str(exc):
+            update_payload.pop("prices_by_store", None)
+            supabase.table("radar_produtos").update(update_payload).eq("id", prod["id"]).execute()
+        else:
+            raise
 
 
 def update_sync_status(
@@ -391,9 +409,10 @@ def run_favorites_mode(produto_id: str | None = None):
                         resultados.append((preco, mercado, link, matched_title))
 
             if resultados:
-                menor_preco, mercado, link, matched_title = min(resultados, key=lambda x: x[0])
+                for preco_loja, mercado_loja, link_loja, title_loja in resultados:
+                    update_product_price(prod, preco_loja, mercado_loja, link_loja, title_loja)
+                menor_preco, mercado, _, matched_title = min(resultados, key=lambda x: x[0])
                 print(f"  -> Vencedor: {mercado} | R$ {menor_preco:.2f} | {(matched_title or '')[:60]}")
-                update_product_price(prod, menor_preco, mercado, link, matched_title)
 
         browser.close()
 
@@ -443,7 +462,6 @@ def run_store_mode(store_arg: str = "all"):
                             store,
                             link,
                             matched_title,
-                            only_if_better_or_same_store=True,
                         )
                     else:
                         print(f"  [{store} {idx}/{total}] {nome} -> não encontrado")
@@ -456,8 +474,9 @@ def run_store_mode(store_arg: str = "all"):
                 print(f"[STORE] Erro no bloco {store}: {exc}")
                 update_sync_status(store, "error", 0, total)
 
+            gc.collect()
             if idx_store < len(stores) - 1:
-                time.sleep(3)
+                time.sleep(2)
 
         browser.close()
 
@@ -500,6 +519,8 @@ def processar_execucao(execucao: dict):
             run_favorites_mode()
         elif tipo == "individual" and produto_id:
             run_favorites_mode(produto_id=produto_id)
+        elif tipo in ("sync_all", "geral"):
+            run_store_mode("all")
         elif tipo == "bloco":
             run_store_mode(store_filter)
         else:

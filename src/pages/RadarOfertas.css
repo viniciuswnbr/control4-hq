@@ -356,7 +356,7 @@
 
 .radar-table-header {
   display: grid;
-  grid-template-columns: 1.8fr 0.85fr 0.85fr 1.15fr 1.05fr 0.9fr;
+  grid-template-columns: 2.4fr 0.75fr 0.85fr 1.05fr 0.85fr;
   gap: 10px;
   padding: 10px 14px;
   background: #f8fafc;
@@ -379,7 +379,7 @@
 
 .radar-table-row {
   display: grid;
-  grid-template-columns: 1.8fr 0.85fr 0.85fr 1.15fr 1.05fr 0.9fr;
+  grid-template-columns: 2.4fr 0.75fr 0.85fr 1.05fr 0.85fr;
   gap: 10px;
   align-items: center;
   padding: 12px 14px;
@@ -702,4 +702,141 @@
   color: #64748b;
   font-size: 14px;
   line-height: 1.5;
+}
+
+/* V2.1 Comparativo & Resumo */
+.radar-summary-card {
+  background: #ffffff;
+  border: 1px solid #dbeafe;
+  border-radius: 16px;
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  box-shadow: 0 2px 10px rgba(37, 99, 235, 0.05);
+}
+
+.radar-summary-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14.5px;
+  font-weight: 800;
+  color: #0f172a;
+}
+
+.radar-summary-wins {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: #334155;
+  line-height: 1.4;
+}
+
+.radar-basket-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+@media (max-width: 560px) {
+  .radar-basket-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.radar-basket-chip {
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  padding: 8px 11px;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.radar-basket-store {
+  font-size: 12.5px;
+  font-weight: 800;
+  color: #1e293b;
+}
+
+.radar-basket-val {
+  font-size: 14.5px;
+  font-weight: 800;
+  color: #15803d;
+}
+
+.radar-basket-count {
+  font-size: 11px;
+  font-weight: 600;
+  color: #64748b;
+}
+
+.radar-winner-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 2px;
+}
+
+.radar-winner-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  background: #dcfce7;
+  color: #166534;
+  border: 1px solid #86efac;
+  border-radius: 999px;
+  padding: 3px 10px;
+  font-size: 12px;
+  font-weight: 800;
+}
+
+.radar-savings-note {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #15803d;
+}
+
+.radar-compare-pills {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 2px;
+}
+
+.radar-store-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid #cbd5e1;
+  background: #f8fafc;
+  color: #334155;
+  font-size: 11.5px;
+  font-weight: 700;
+  text-decoration: none;
+  transition: border-color 0.12s ease, background 0.12s ease;
+}
+
+.radar-store-pill:hover {
+  border-color: #93c5fd;
+  background: #eff6ff;
+}
+
+.radar-store-pill.is-cheapest {
+  background: #ecfdf5;
+  border-color: #6ee7b7;
+  color: #065f46;
+}
+
+.radar-store-pill.is-missing {
+  opacity: 0.65;
+  border-style: dashed;
 }
