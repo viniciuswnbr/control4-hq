@@ -61,7 +61,16 @@ export function App() {
     const { data } = await supabase
       .from('missions')
       .select('*')
-      .in('status', ['BACKLOG', 'DRAFTING', 'PENDING', 'IN_IDE'])
+      .in('status', [
+        'BACKLOG',
+        'DRAFTING',
+        'PENDING',
+        'CLAIMED',
+        'RUNNING',
+        'IN_IDE',
+        'VALIDATING',
+        'FAILED',
+      ])
       .order('created_at', { ascending: false });
     if (data) {
       setMissions(data as Mission[]);

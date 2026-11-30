@@ -17,8 +17,12 @@ export type MissionStatus =
   | 'BACKLOG'
   | 'DRAFTING'
   | 'PENDING'
+  | 'CLAIMED'
+  | 'RUNNING'
   | 'IN_IDE'
-  | 'COMPLETED';
+  | 'VALIDATING'
+  | 'COMPLETED'
+  | 'FAILED';
 
 export type TaskType = 'FEATURE' | 'BUGFIX' | 'REFACTOR' | 'BOT';
 
@@ -30,6 +34,11 @@ export interface Mission {
   status: MissionStatus;
   generated_spec?: string | null;
   spec_filename?: string | null;
+  claimed_by?: string | null;
+  started_at?: string | null;
+  stdout_log?: string | null;
+  stderr_log?: string | null;
+  error_reason?: string | null;
   completed_at?: string | null;
   created_at: string;
 }

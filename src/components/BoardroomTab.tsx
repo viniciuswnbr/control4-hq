@@ -152,11 +152,22 @@ function getMissionStatusMeta(mission: Mission | null): {
   switch (mission.status) {
     case 'COMPLETED':
       return { label: 'Executada', className: 'exec-badge-completed' };
+    case 'VALIDATING':
+      return { label: 'Validando QA', className: 'exec-badge-validating' };
     case 'IN_IDE':
       return { label: 'Na IDE (Copilot)', className: 'exec-badge-in-ide' };
+    case 'RUNNING':
+      return { label: 'Executando', className: 'exec-badge-running' };
+    case 'CLAIMED':
+      return { label: 'Capturada (Bridge)', className: 'exec-badge-claimed' };
     case 'PENDING':
     case 'DRAFTING':
       return { label: 'Na fila (Bridge)', className: 'exec-badge-pending' };
+    case 'FAILED':
+      return {
+        label: mission.error_reason ? `Falhou: ${mission.error_reason.slice(0, 40)}` : 'Falhou',
+        className: 'exec-badge-failed',
+      };
     case 'BACKLOG':
       return { label: 'Backlog', className: 'exec-badge-unknown' };
   }

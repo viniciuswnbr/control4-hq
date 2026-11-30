@@ -23,6 +23,51 @@ interface CommandCenterTabProps {
   onOpenFallbackModal: (config: ProjectConfig, bridgeOffline?: boolean) => void;
 }
 
+function getActiveMissionBadge(status: Mission['status']): {
+  tag: string;
+  itemClass: string;
+  badgeClass: string;
+} {
+  switch (status) {
+    case 'CLAIMED':
+      return {
+        tag: '[CAPTURADA]',
+        itemClass: 'status-claimed',
+        badgeClass: 'exec-badge-claimed',
+      };
+    case 'RUNNING':
+      return {
+        tag: '[EXECUTANDO]',
+        itemClass: 'status-running',
+        badgeClass: 'exec-badge-running',
+      };
+    case 'VALIDATING':
+      return {
+        tag: '[VALIDANDO]',
+        itemClass: 'status-validating',
+        badgeClass: 'exec-badge-validating',
+      };
+    case 'FAILED':
+      return {
+        tag: '[FALHOU]',
+        itemClass: 'status-failed',
+        badgeClass: 'exec-badge-failed',
+      };
+    case 'IN_IDE':
+      return {
+        tag: '[NA IDE]',
+        itemClass: 'active-ide',
+        badgeClass: 'exec-badge-in-ide',
+      };
+    default:
+      return {
+        tag: '[NA FILA]',
+        itemClass: 'active-ide',
+        badgeClass: 'exec-badge-pending',
+      };
+  }
+}
+
 export function CommandCenterTab({
   agents,
   missions,
@@ -46,7 +91,9 @@ export function CommandCenterTab({
             (m) => m.agent_id === agent.id && !m.raw_idea.startsWith('[GENERATE_IDEAS]')
           );
           const activeItems = projectMissions.filter((m) =>
-            ['DRAFTING', 'PENDING', 'IN_IDE'].includes(m.status)
+            ['DRAFTING', 'PENDING', 'CLAIMED', 'RUNNING', 'IN_IDE', 'VALIDATING', 'FAILED'].includes(
+              m.status
+            )
           );
           const backlogItems = projectMissions.filter((m) => m.status === 'BACKLOG');
 
@@ -161,23 +208,51 @@ export function CommandCenterTab({
                 </div>
 
                 <div className="backlog-list">
-                  {activeItems.map((m) => (
-                    <div key={m.id} className="backlog-item active-ide">
-                      <div className="backlog-text">
-                        <strong>[NA IDE]</strong> {m.raw_idea}
+                  {activeItems.map((m) => {
+                    const meta = getActiveMissionBadge(m.status);
+                    return (
+                      <div key={m.id} className={`backlog-item ${meta.itemClass}`}>
+                        <div className="backlog-text">
+                          <span className={`exec-status-badge ${meta.badgeClass}`}>{meta.tag}</span>{' '}
+                          {m.raw_idea}
+                          {m.status === 'FAILED' && m.error_reason && (
+                            <div className="mission-error-reason">{m.error_reason}</div>
+                          )}
+                        </div>
+                        <div className="item-actions">
+                          {m.status === 'FAILED' ? (
+                            <>
+                              <button
+                                type="button"
+                                className="btn btn-sm btn-exec"
+                                title="Reenviar para fila do Bridge"
+                                onClick={() => onPromoteToIDE(m.id)}
+                              >
+                                ↻
+                              </button>
+                              <button
+                                type="button"
+                                className="btn btn-sm btn-ghost"
+                                title="Remover missão"
+                                onClick={() => onDeleteMission(m.id)}
+                              >
+                                ✕
+                              </button>
+                            </>
+                          ) : (
+                            <button
+                              type="button"
+                              className="btn btn-sm btn-ghost"
+                              title="Marcar como concluído"
+                              onClick={() => onCompleteMission(m.id, agent.id)}
+                            >
+                              ✓
+                            </button>
+                          )}
+                        </div>
                       </div>
-                      <div className="item-actions">
-                        <button
-                          type="button"
-                          className="btn btn-sm btn-ghost"
-                          title="Marcar como concluído"
-                          onClick={() => onCompleteMission(m.id, agent.id)}
-                        >
-                          ✓
-                        </button>
-                      </div>
-                    </div>
-                  ))}
+                    );
+                  })}
 
                   {backlogItems.map((m) => (
                     <div key={m.id} className="backlog-item">
