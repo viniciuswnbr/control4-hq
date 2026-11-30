@@ -92,5 +92,40 @@
     "diretorio_local": "C:\\Users\\shev\\Documents\\juliana",
     "comando_start": "python -m http.server 3002",
     "instrucoes_fallback": "Inicie um servidor HTTP estático na pasta juliana usando a porta exclusiva 3002 e acesse http://localhost:3002."
+  },
+  {
+    "slug": "control4-hq",
+    "agent_ids": ["control4-hq"],
+    "nome": "Control 4 HQ",
+    "tipo": "cloud",
+    "modo": "web",
+    "url_destino": "https://control4-hq.vercel.app",
+    "diretorio_local": "C:\\Users\\shev\\Documents\\control4-hq",
+    "comando_start": "npm run dev",
+    "instrucoes_fallback": "Centro de comando hospedado na Vercel. Acesse https://control4-hq.vercel.app ou execute npm run dev localmente."
+  },
+  {
+    "slug": "mantra-shorts-bot",
+    "agent_ids": ["mantra-shorts-bot"],
+    "nome": "Mantra Shorts Bot",
+    "tipo": "local",
+    "modo": "script",
+    "porta": null,
+    "url_destino": "",
+    "diretorio_local": "C:\\Users\\shev\\Documents\\IAExplicaBot",
+    "comando_start": "python main.py",
+    "instrucoes_fallback": "Automação de vídeos curtos em Python (Gemini API, edge-tts, Remotion)."
+  },
+  {
+    "slug": "noticiapositiva-bot",
+    "agent_ids": ["noticiapositiva-bot"],
+    "nome": "Notícia Positiva Bot",
+    "tipo": "local",
+    "modo": "script",
+    "porta": null,
+    "url_destino": "",
+    "diretorio_local": "C:\\Users\\shev\\Documents\\noticiapositiva-bot",
+    "comando_start": "python main.py",
+    "instrucoes_fallback": "Automação de carrosséis 4:5 em Python e Gemini API."
   }
 ]
