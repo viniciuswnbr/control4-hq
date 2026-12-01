@@ -1,0 +1,131 @@
+{
+  "center": "COTOCOPOSITIVO",
+  "platforms": [
+    {
+      "id": "facebook",
+      "name": "Facebook",
+      "icon": "👥",
+      "color": "#1877f2",
+      "items": [
+        "Repostagem Insta",
+        "Repostagem IA Explica",
+        "Repostagem Reflexões",
+        "Repostagem Substack"
+      ]
+    },
+    {
+      "id": "ferramentas",
+      "name": "Ferramentas",
+      "icon": "🛠️",
+      "color": "#06b6d4",
+      "items": [
+        "Gerador Imagens Carrossel",
+        "Gerador Post Insta",
+        "Prompts no Gemini",
+        "CapCut"
+      ]
+    },
+    {
+      "id": "instagram",
+      "name": "Instagram",
+      "icon": "📷",
+      "color": "#e1306c",
+      "items": [
+        "Notícias Positivas",
+        "Reels CapCut"
+      ]
+    },
+    {
+      "id": "monetizacao",
+      "name": "Monetização",
+      "icon": "💰",
+      "color": "#f59e0b",
+      "items": [
+        "Hotmart",
+        "Amazon Afiliado"
+      ]
+    },
+    {
+      "id": "no-radar",
+      "name": "No Radar",
+      "icon": "🎯",
+      "color": "#c084fc",
+      "items": [
+        "Podcast com IA",
+        "Palestra",
+        "Cursos"
+      ]
+    },
+    {
+      "id": "site-vercel",
+      "name": "Site Vercel",
+      "icon": "▲",
+      "color": "#ffffff",
+      "items": [
+        "Jogos",
+        "Estado Positivo",
+        "Oráculo",
+        "Pílula Diária",
+        "Card Podcasts",
+        "Card YouTube",
+        "Card Comunidade Pix",
+        "Rodapé Redes Sociais",
+        "Lojinha Oficial",
+        "Ebook Guia"
+      ]
+    },
+    {
+      "id": "spotify",
+      "name": "Spotify Podcasts",
+      "icon": "🎧",
+      "color": "#1db954",
+      "items": [
+        "IA Explica",
+        "Reflexões"
+      ]
+    },
+    {
+      "id": "substack",
+      "name": "Substack",
+      "icon": "✍",
+      "color": "#ff6719",
+      "items": [
+        "Artigos"
+      ]
+    },
+    {
+      "id": "threads",
+      "name": "Threads",
+      "icon": "🧵",
+      "color": "#94a3b8",
+      "items": [
+        "Repostagem Insta"
+      ]
+    },
+    {
+      "id": "tiktok",
+      "name": "TikTok",
+      "icon": "🎵",
+      "color": "#00f2fe",
+      "items": [
+        "Reels da Ju",
+        "Ferramenta de Cortes TikTok"
+      ]
+    },
+    {
+      "id": "youtube",
+      "name": "YouTube",
+      "icon": "▶",
+      "color": "#ff0000",
+      "items": [
+        "IA Explica",
+        "Reflexões",
+        "Short Mantra",
+        "Short IA / Reflexões",
+        "Remix Short",
+        "YT Studio",
+        "Músicas IA"
+      ]
+    }
+  ]
+}

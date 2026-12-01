@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Building2, Check, Copy, FolderOpen, LayoutDashboard, Terminal } from 'lucide-react';
+import { Building2, Check, Copy, FolderOpen, LayoutDashboard, Network, Terminal } from 'lucide-react';
 import { supabase } from './lib/supabase';
 import { BoardroomTab } from './components/BoardroomTab';
 import { CommandCenterTab, type LaunchFeedback } from './components/CommandCenterTab';
+import { EcosystemMapTab } from './components/EcosystemMapTab';
 import {
   checkBridgeHealth,
   launchLocalProject,
@@ -10,10 +11,12 @@ import {
 } from './lib/projectLauncher';
 import type { Agent, ExecutionLog, Mission, MissionStatus, TaskType } from './types/hq';
 
-type ActiveTab = 'command-center' | 'boardroom';
+type ActiveTab = 'command-center' | 'boardroom' | 'ecosystem';
 
 export function App() {
-  const [activeTab, setActiveTab] = useState<ActiveTab>('command-center');
+  const [activeTab, setActiveTab] = useState<ActiveTab>(() =>
+    window.location.pathname === '/ecossistema' ? 'ecosystem' : 'command-center'
+  );
   const [connStatus, setConnStatus] = useState<string>('● Conectando...');
   const [agents, setAgents] = useState<Agent[]>([]);
   const [missions, setMissions] = useState<Mission[]>([]);
@@ -363,7 +366,10 @@ Responda APENAS com um array JSON válido de 3 strings curtas e diretas (sem mar
         <button
           type="button"
           className={`nav-tab ${activeTab === 'command-center' ? 'active' : ''}`}
-          onClick={() => setActiveTab('command-center')}
+          onClick={() => {
+            setActiveTab('command-center');
+            window.history.replaceState(null, '', '/');
+          }}
         >
           <LayoutDashboard size={16} />
           Command Center
@@ -371,10 +377,24 @@ Responda APENAS com um array JSON válido de 3 strings curtas e diretas (sem mar
         <button
           type="button"
           className={`nav-tab ${activeTab === 'boardroom' ? 'active' : ''}`}
-          onClick={() => setActiveTab('boardroom')}
+          onClick={() => {
+            setActiveTab('boardroom');
+            window.history.replaceState(null, '', '/');
+          }}
         >
           <Building2 size={16} />
           Conselho Executivo
+        </button>
+        <button
+          type="button"
+          className={`nav-tab ${activeTab === 'ecosystem' ? 'active' : ''}`}
+          onClick={() => {
+            setActiveTab('ecosystem');
+            window.history.replaceState(null, '', '/ecossistema');
+          }}
+        >
+          <Network size={16} />
+          Ecossistema
         </button>
       </nav>
 
@@ -398,11 +418,13 @@ Responda APENAS com um array JSON válido de 3 strings curtas e diretas (sem mar
           onLaunchProject={(agent, config) => void handleLaunchProject(agent, config)}
           onOpenFallbackModal={handleOpenFallbackModal}
         />
-      ) : (
+      ) : activeTab === 'boardroom' ? (
         <BoardroomTab
           agents={agents}
           onMissionCreated={() => void loadMissions()}
         />
+      ) : (
+        <EcosystemMapTab />
       )}
 
       {/* Modal Nova Missão / Ideia */}
