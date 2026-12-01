@@ -18,3 +18,15 @@ CREATE TABLE IF NOT EXISTS livro_cotocopositivo (
 );
 
 CREATE INDEX IF NOT EXISTS idx_livro_status_dia ON livro_cotocopositivo(status, dia_ano);
+
+ALTER TABLE public.livro_cotocopositivo ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "livro_cotocopositivo_all" ON public.livro_cotocopositivo;
+CREATE POLICY "livro_cotocopositivo_all"
+  ON public.livro_cotocopositivo
+  FOR ALL
+  USING (true)
+  WITH CHECK (true);
+
+GRANT ALL ON TABLE public.livro_cotocopositivo TO anon, authenticated, service_role;
+GRANT USAGE, SELECT ON SEQUENCE public.livro_cotocopositivo_id_seq TO anon, authenticated, service_role;
