@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Building2, Check, Copy, FolderOpen, LayoutDashboard, Network, Terminal } from 'lucide-react';
+import { BookOpen, Building2, Check, Copy, FolderOpen, LayoutDashboard, Network, Terminal } from 'lucide-react';
 import { supabase } from './lib/supabase';
 import { BoardroomTab } from './components/BoardroomTab';
 import { CommandCenterTab, type LaunchFeedback } from './components/CommandCenterTab';
 import { EcosystemMapTab } from './components/EcosystemMapTab';
+import { LivroCotocopositivoTab } from './components/LivroCotocopositivoTab';
 import {
   checkBridgeHealth,
   launchLocalProject,
@@ -11,12 +12,14 @@ import {
 } from './lib/projectLauncher';
 import type { Agent, ExecutionLog, Mission, MissionStatus, TaskType } from './types/hq';
 
-type ActiveTab = 'command-center' | 'boardroom' | 'ecosystem';
+type ActiveTab = 'command-center' | 'boardroom' | 'ecosystem' | 'livro';
 
 export function App() {
-  const [activeTab, setActiveTab] = useState<ActiveTab>(() =>
-    window.location.pathname === '/ecossistema' ? 'ecosystem' : 'command-center'
-  );
+  const [activeTab, setActiveTab] = useState<ActiveTab>(() => {
+    if (window.location.pathname === '/ecossistema') return 'ecosystem';
+    if (window.location.pathname === '/livro') return 'livro';
+    return 'command-center';
+  });
   const [connStatus, setConnStatus] = useState<string>('● Conectando...');
   const [agents, setAgents] = useState<Agent[]>([]);
   const [missions, setMissions] = useState<Mission[]>([]);
@@ -396,6 +399,17 @@ Responda APENAS com um array JSON válido de 3 strings curtas e diretas (sem mar
           <Network size={16} />
           Ecossistema
         </button>
+        <button
+          type="button"
+          className={`nav-tab ${activeTab === 'livro' ? 'active' : ''}`}
+          onClick={() => {
+            setActiveTab('livro');
+            window.history.replaceState(null, '', '/livro');
+          }}
+        >
+          <BookOpen size={16} />
+          Livro Cotocopositivo
+        </button>
       </nav>
 
       {activeTab === 'command-center' ? (
@@ -423,8 +437,10 @@ Responda APENAS com um array JSON válido de 3 strings curtas e diretas (sem mar
           agents={agents}
           onMissionCreated={() => void loadMissions()}
         />
-      ) : (
+      ) : activeTab === 'ecosystem' ? (
         <EcosystemMapTab />
+      ) : (
+        <LivroCotocopositivoTab />
       )}
 
       {/* Modal Nova Missão / Ideia */}
