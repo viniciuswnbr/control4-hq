@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   BookOpen,
   Check,
@@ -6,7 +6,6 @@ import {
   Clock,
   Copy,
   Edit3,
-  FileUp,
   ListTodo,
   Loader2,
   PenLine,
@@ -90,13 +89,6 @@ export function LivroCotocopositivoTab() {
   // Filtros das abas Concluídas / Faltantes
   const [mesFilter, setMesFilter] = useState('todos');
   const [busca, setBusca] = useState('');
-
-  // Modal de Importação de PDF
-  const [showPdfModal, setShowPdfModal] = useState(false);
-  const [pdfFile, setPdfFile] = useState<File | null>(null);
-  const [importingPdf, setImportingPdf] = useState(false);
-  const [importFeedback, setImportFeedback] = useState<string | null>(null);
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   // Edição na aba Concluídas / Modal "Escrever agora" na aba Faltantes
   const [editingItem, setEditingItem] = useState<LivroRegistro | null>(null);
@@ -247,38 +239,6 @@ export function LivroCotocopositivoTab() {
     }
   };
 
-  const handleImportPdf = async () => {
-    if (!pdfFile) return;
-    setImportingPdf(true);
-    setImportFeedback(null);
-    setError(null);
-
-    try {
-      const formData = new FormData();
-      formData.append('file', pdfFile);
-
-      const res = await fetch('/api/livro/importar-pdf', {
-        method: 'POST',
-        body: formData,
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error || 'Erro ao importar PDF.');
-      }
-
-      setImportFeedback(
-        `Importação concluída: ${data.total_importado} dias processados (${data.novos} novos, ${data.atualizados} atualizados).`
-      );
-      setPdfFile(null);
-      if (fileInputRef.current) fileInputRef.current.value = '';
-      await loadLivro();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Erro ao importar PDF.');
-    } finally {
-      setImportingPdf(false);
-    }
-  };
-
   const handleSaveModal = async () => {
     if (!editingItem || !editingText.trim()) return;
     setSavingModal(true);
@@ -343,18 +303,6 @@ export function LivroCotocopositivoTab() {
               literária automática para Inglês.
             </p>
           </div>
-
-          <button
-            type="button"
-            className="btn"
-            onClick={() => {
-              setImportFeedback(null);
-              setShowPdfModal(true);
-            }}
-          >
-            <FileUp size={16} />
-            Importar / Atualizar PDF
-          </button>
         </div>
 
         <div className="livro-progress-row">
@@ -401,22 +349,11 @@ export function LivroCotocopositivoTab() {
       {!loading && stats.total === 0 ? (
         <div className="livro-empty-card">
           <BookOpen size={40} color="#60a5fa" />
-          <h3>Nenhuma reflexão importada ainda</h3>
+          <h3>Nenhuma reflexão carregada no banco</h3>
           <p>
-            Suba o PDF da Camelot Editora para extrair os 365 dias do ano e
-            iniciar a fila de produção do Livro Cotocopositivo 2026.
+            Execute o script local <code>scripts/seed_livro_cotocopositivo.py</code>{' '}
+            para popular os 365 dias do livro no Supabase.
           </p>
-          <button
-            type="button"
-            className="btn"
-            onClick={() => {
-              setImportFeedback(null);
-              setShowPdfModal(true);
-            }}
-          >
-            <FileUp size={16} />
-            Importar PDF pela primeira vez
-          </button>
         </div>
       ) : (
         <>
@@ -742,77 +679,6 @@ export function LivroCotocopositivoTab() {
             </div>
           )}
         </>
-      )}
-
-      {/* Modal Importar PDF */}
-      {showPdfModal && (
-        <div
-          className="modal-overlay"
-          onClick={(e) => {
-            if (e.target === e.currentTarget && !importingPdf) {
-              setShowPdfModal(false);
-            }
-          }}
-        >
-          <div className="modal">
-            <h3>Importar / Atualizar PDF (Camelot Editora)</h3>
-            <p style={{ fontSize: '0.84rem', color: 'var(--muted)', marginTop: 0 }}>
-              O parser extrai os 365 dias e preserva intactas as reflexões já
-              marcadas como concluídas.
-            </p>
-
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept=".pdf,application/pdf"
-              onChange={(e) => setPdfFile(e.target.files?.[0] || null)}
-              style={{
-                width: '100%',
-                padding: '10px',
-                background: '#0d1422',
-                border: '1px solid var(--border-light)',
-                borderRadius: 8,
-                color: 'var(--text)',
-                marginBottom: 12,
-              }}
-            />
-
-            {importFeedback && (
-              <div
-                style={{
-                  background: '#10b9811a',
-                  border: '1px solid #10b98140',
-                  color: 'var(--success)',
-                  borderRadius: 8,
-                  padding: '10px 12px',
-                  fontSize: '0.84rem',
-                  marginBottom: 12,
-                }}
-              >
-                {importFeedback}
-              </div>
-            )}
-
-            <div className="modal-actions">
-              <button
-                type="button"
-                className="btn btn-ghost"
-                disabled={importingPdf}
-                onClick={() => setShowPdfModal(false)}
-              >
-                Fechar
-              </button>
-              <button
-                type="button"
-                className="btn"
-                disabled={!pdfFile || importingPdf}
-                onClick={() => void handleImportPdf()}
-              >
-                {importingPdf ? 'Processando PDF...' : 'Enviar e Processar'}
-              </button>
-            </div>
-          </div>
-        </div>
       )}
 
       {/* Modal Escrever Agora / Editar */}
