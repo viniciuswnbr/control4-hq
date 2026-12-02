@@ -371,7 +371,9 @@ export function RadarOfertas() {
       .order('updated_at', { ascending: false })
       .limit(500);
 
-    if (!error && data) {
+    if (error) {
+      setErrorMsg(`Erro ao carregar catálogo descoberto: ${error.message}`);
+    } else if (data) {
       setCatalogoDescoberto(data as CatalogoDescobertaItem[]);
     }
     setLoadingDescoberta(false);

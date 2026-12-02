@@ -23,6 +23,8 @@ CREATE INDEX IF NOT EXISTS idx_radar_catalogo_descoberta_updated
 
 ALTER TABLE public.radar_catalogo_descoberta ENABLE ROW LEVEL SECURITY;
 
+GRANT ALL ON TABLE public.radar_catalogo_descoberta TO anon, authenticated, service_role;
+
 DO $$
 BEGIN
     IF NOT EXISTS (

@@ -846,8 +846,8 @@ def parse_args():
     parser.add_argument(
         "--mode",
         choices=["favorites", "all", "explore", "daemon", "store"],
-        default="favorites",
-        help="Modo de execução: favorites (padrão diário), all (manual 21 itens), explore (descobrir catálogo), daemon (polling) ou store (bloco por loja)",
+        default="daemon",
+        help="Modo de execução: daemon (polling padrão), favorites (agendado 2x/dia), all (manual 21 itens), explore (descobrir catálogo) ou store (bloco por loja)",
     )
     parser.add_argument(
         "--store",
