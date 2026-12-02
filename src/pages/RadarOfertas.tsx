@@ -8,6 +8,7 @@ import {
   ClipboardList,
   Compass,
   ExternalLink,
+  EyeOff,
   Flame,
   Loader2,
   MapPin,
@@ -338,6 +339,7 @@ export function RadarOfertas() {
   const [submittingExplore, setSubmittingExplore] = useState(false);
   const [selectedCatalogIds, setSelectedCatalogIds] = useState<string[]>([]);
   const [addingCatalogIds, setAddingCatalogIds] = useState<Record<string, boolean>>({});
+  const [removingCatalogIds, setRemovingCatalogIds] = useState<Record<string, boolean>>({});
 
   const [favoritesExecStatus, setFavoritesExecStatus] = useState<string | null>(null);
   const [submittingFavorites, setSubmittingFavorites] = useState(false);
@@ -897,6 +899,44 @@ export function RadarOfertas() {
       const next = { ...prev };
       itemsToAdd.forEach((it) => {
         delete next[it.id];
+      });
+      return next;
+    });
+  };
+
+  const handleRemoveFromCatalog = async (itemsToRemove: CatalogoDescobertaItem[]) => {
+    if (itemsToRemove.length === 0) return;
+    setErrorMsg(null);
+    setShowSuccessBanner(false);
+
+    const idsToRemove = itemsToRemove.map((it) => it.id);
+    const loadingPatch: Record<string, boolean> = {};
+    idsToRemove.forEach((id) => {
+      loadingPatch[id] = true;
+    });
+    setRemovingCatalogIds((prev) => ({ ...prev, ...loadingPatch }));
+
+    const { error } = await supabase
+      .from('radar_catalogo_descoberta')
+      .delete()
+      .in('id', idsToRemove);
+
+    if (error) {
+      setErrorMsg(`Erro ao retirar item(ns) do catálogo: ${error.message}`);
+    } else {
+      const removedSet = new Set(idsToRemove);
+      setCatalogoDescoberto((prev) => prev.filter((it) => !removedSet.has(it.id)));
+      setSelectedCatalogIds((prev) => prev.filter((id) => !removedSet.has(id)));
+      setSuccessMessage(
+        `${idsToRemove.length} ${idsToRemove.length === 1 ? 'item retirado' : 'itens retirados'} do catálogo.`
+      );
+      setShowSuccessBanner(true);
+    }
+
+    setRemovingCatalogIds((prev) => {
+      const next = { ...prev };
+      idsToRemove.forEach((id) => {
+        delete next[id];
       });
       return next;
     });
@@ -1775,6 +1815,18 @@ export function RadarOfertas() {
                       <Star size={14} fill="#f59e0b" />
                       Favoritar ({selectedCatalogIds.length})
                     </button>
+                    <button
+                      type="button"
+                      className="radar-bulk-btn is-ignore"
+                      onClick={() =>
+                        void handleRemoveFromCatalog(
+                          catalogoDescoberto.filter((it) => selectedCatalogIds.includes(it.id))
+                        )
+                      }
+                    >
+                      <EyeOff size={14} />
+                      Sem interesse ({selectedCatalogIds.length})
+                    </button>
                   </div>
                 )}
               </div>
@@ -1807,6 +1859,8 @@ export function RadarOfertas() {
                   );
                   const isSelected = selectedCatalogIds.includes(item.id);
                   const isAdding = Boolean(addingCatalogIds[item.id]);
+                  const isRemoving = Boolean(removingCatalogIds[item.id]);
+                  const isBusy = isAdding || isRemoving;
 
                   return (
                     <div
@@ -1853,16 +1907,28 @@ export function RadarOfertas() {
 
                       <div className="radar-explore-actions">
                         {alreadyInList ? (
-                          <span className="radar-added-badge">
-                            <Check size={14} />
-                            Na sua lista
-                          </span>
+                          <>
+                            <span className="radar-added-badge">
+                              <Check size={14} />
+                              Na sua lista
+                            </span>
+                            <button
+                              type="button"
+                              className="radar-ignore-btn is-compact"
+                              disabled={isBusy}
+                              onClick={() => void handleRemoveFromCatalog([item])}
+                              title="Retirar item do catálogo"
+                            >
+                              <EyeOff size={13} />
+                              Retirar
+                            </button>
+                          </>
                         ) : (
                           <>
                             <button
                               type="button"
                               className="radar-discreet-btn"
-                              disabled={isAdding}
+                              disabled={isBusy}
                               onClick={() => void handleAddDiscoveredItems([item], false)}
                             >
                               <Plus size={14} />
@@ -1871,11 +1937,21 @@ export function RadarOfertas() {
                             <button
                               type="button"
                               className="radar-star-btn"
-                              disabled={isAdding}
+                              disabled={isBusy}
                               onClick={() => void handleAddDiscoveredItems([item], true)}
                             >
                               <Star size={14} />
                               Favoritar
+                            </button>
+                            <button
+                              type="button"
+                              className="radar-ignore-btn"
+                              disabled={isBusy}
+                              onClick={() => void handleRemoveFromCatalog([item])}
+                              title="Sem interesse (retirar do catálogo)"
+                            >
+                              <EyeOff size={13} />
+                              Sem interesse
                             </button>
                           </>
                         )}
