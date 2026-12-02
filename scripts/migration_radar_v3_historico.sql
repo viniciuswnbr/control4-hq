@@ -108,3 +108,5 @@ VALUES
     ('Nagumo', 'idle', 0, 0, '07:00 / 16:00')
 ON CONFLICT (supermarket) DO UPDATE
 SET next_scheduled_hint = EXCLUDED.next_scheduled_hint;
+
+NOTIFY pgrst, 'reload schema';

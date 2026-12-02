@@ -844,9 +844,40 @@ export function RadarOfertas() {
       });
 
     if (rowsToInsert.length > 0) {
-      const { error } = await supabase.from('radar_produtos').insert(rowsToInsert);
-      if (error) {
-        setErrorMsg(`Erro ao adicionar item(ns): ${error.message}`);
+      const optionalCols = new Set([
+        'preco_atual',
+        'menor_preco_historico',
+        'ultima_atualizacao',
+        'prices_by_store',
+        'matched_title',
+        'exact_url',
+        'is_curated',
+      ]);
+      let payloadRows: Record<string, unknown>[] = rowsToInsert.map((r) => ({ ...r }));
+      let insertError: { message: string } | null = null;
+
+      for (let attempt = 0; attempt <= optionalCols.size; attempt += 1) {
+        const { error } = await supabase.from('radar_produtos').insert(payloadRows);
+        if (!error) {
+          insertError = null;
+          break;
+        }
+        insertError = error;
+        const match = error.message.match(/Could not find the '([^']+)' column/);
+        if (match && optionalCols.has(match[1])) {
+          const missingCol = match[1];
+          payloadRows = payloadRows.map((row) => {
+            const copy = { ...row };
+            delete copy[missingCol];
+            return copy;
+          });
+          continue;
+        }
+        break;
+      }
+
+      if (insertError) {
+        setErrorMsg(`Erro ao adicionar item(ns): ${insertError.message}`);
       } else {
         setSuccessMessage(
           `${rowsToInsert.length} ${rowsToInsert.length === 1 ? 'item adicionado' : 'itens adicionados'} à sua lista${markFavorite ? ' e aos Favoritos' : ''}!`
