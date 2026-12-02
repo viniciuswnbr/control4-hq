@@ -42,7 +42,11 @@ supabase = create_client(SUPABASE_URL, SUPABASE_KEY)
 ACTIVE_STORES = ["Tauste", "Carrefour", "Nagumo"]
 
 STOP_WORDS = {
-    "de", "da", "do", "das", "dos", "com", "sem", "para", "em", "e", "ou", "tipo", "rolos", "rolo"
+    "de", "da", "do", "das", "dos", "com", "sem", "para", "em", "e", "ou", "tipo",
+    "rolos", "rolo", "garrafa", "pet", "squeeze", "frasco", "embalagem", "unidade", "unidades",
+}
+SEARCH_NOISE_WORDS = {
+    "garrafa", "pet", "squeeze", "frasco", "embalagem", "glicerina", "liquido", "sem", "acucar",
 }
 SIZE_RE = re.compile(r"\b(\d+(?:[.,]\d+)?)\s*(kg|g|ml|l|litros?)\b", re.I)
 PACK_RE = re.compile(r"\b(\d+)\s*rolos?\b", re.I)
@@ -67,16 +71,37 @@ EXCLUSIONS = {
 }
 
 
+def _ml_to_liters(match: re.Match) -> str:
+    val = int(match.group(1))
+    if val >= 1000 and val % 100 == 0:
+        liters = val / 1000
+        return f"{int(liters)}l" if liters.is_integer() else f"{liters:g}l"
+    return match.group(0)
+
+
 def normalize_text(value: str) -> str:
     no_accents = "".join(
         c for c in unicodedata.normalize("NFD", value.lower())
         if unicodedata.category(c) != "Mn"
     )
     no_accents = re.sub(r"(\d),(\d)", r"\1.\2", no_accents)
-    no_accents = re.sub(r"\b1000\s*ml\b", "1l", no_accents)
+    no_accents = re.sub(r"\b(\d{4,})\s*ml\b", _ml_to_liters, no_accents)
     no_accents = re.sub(r"\b(\d+(?:\.\d+)?)\s*(litros?)\b", r"\1l", no_accents)
     no_accents = re.sub(r"\b(\d+(?:\.\d+)?)\s+(kg|g|ml|l)\b", r"\1\2", no_accents)
     return no_accents
+
+
+def build_fallback_query(termo: str) -> str | None:
+    """Remove palavras de embalagem/ruído (ex.: Garrafa, Squeeze) para ampliar busca nos sites."""
+    tokens = termo.split()
+    cleaned = [
+        tok for tok in tokens
+        if normalize_text(tok) not in SEARCH_NOISE_WORDS and normalize_text(tok) not in {"com", "de", "da", "do"}
+    ]
+    fallback = " ".join(cleaned).strip()
+    if not fallback or fallback.lower() == termo.strip().lower():
+        return None
+    return fallback
 
 
 def parse_exclude_keywords(raw_value) -> list[str]:
@@ -253,9 +278,16 @@ def scrape_exact_url(
     return None, None, None
 
 
-def buscar_carrefour(page, termo: str, ref: float = 0.0, exclude_keywords: list[str] | None = None):
+def buscar_carrefour(
+    page,
+    termo: str,
+    ref: float = 0.0,
+    exclude_keywords: list[str] | None = None,
+    search_query: str | None = None,
+):
     try:
-        url = f"https://mercado.carrefour.com.br/busca/{urllib.parse.quote(termo)}"
+        q = search_query or termo
+        url = f"https://mercado.carrefour.com.br/busca/{urllib.parse.quote(q)}"
         page.goto(url, timeout=15000, wait_until="domcontentloaded")
         page.wait_for_timeout(2800)
         cards = page.evaluate("""() => {
@@ -279,9 +311,16 @@ def buscar_carrefour(page, termo: str, ref: float = 0.0, exclude_keywords: list[
     return None, None, None
 
 
-def buscar_tauste(page, termo: str, ref: float = 0.0, exclude_keywords: list[str] | None = None):
+def buscar_tauste(
+    page,
+    termo: str,
+    ref: float = 0.0,
+    exclude_keywords: list[str] | None = None,
+    search_query: str | None = None,
+):
     try:
-        url = f"https://tauste.com.br/taubate/catalogsearch/result/?q={urllib.parse.quote_plus(termo)}"
+        q = search_query or termo
+        url = f"https://tauste.com.br/taubate/catalogsearch/result/?q={urllib.parse.quote_plus(q)}"
         page.goto(url, timeout=15000, wait_until="domcontentloaded")
         page.wait_for_timeout(2000)
         cards = page.evaluate("""() => {
@@ -304,9 +343,16 @@ def buscar_tauste(page, termo: str, ref: float = 0.0, exclude_keywords: list[str
     return None, None, None
 
 
-def buscar_nagumo(page, termo: str, ref: float = 0.0, exclude_keywords: list[str] | None = None):
+def buscar_nagumo(
+    page,
+    termo: str,
+    ref: float = 0.0,
+    exclude_keywords: list[str] | None = None,
+    search_query: str | None = None,
+):
     try:
-        url = f"https://www.nagumo.com.br/busca?q={urllib.parse.quote_plus(termo)}"
+        q = search_query or termo
+        url = f"https://www.nagumo.com.br/busca?q={urllib.parse.quote_plus(q)}"
         page.goto(url, timeout=15000, wait_until="domcontentloaded")
         page.wait_for_timeout(2500)
         cards = page.evaluate("""() => {
@@ -624,7 +670,20 @@ def fetch_store_for_product(page, prod: dict, store: str):
             clear_invalid_exact_url(prod, "título raspado violou regra semântica ou sem preço")
 
     fn = STORE_FETCHERS[store]
-    return fn(page, nome, ref, exclude_keywords)
+    preco, link, matched_title = fn(page, nome, ref, exclude_keywords)
+    if preco and preco > 0:
+        return preco, link, matched_title
+
+    fallback_query = build_fallback_query(nome)
+    if fallback_query:
+        # Remove descritores secundários de embalagem/fórmula apenas no fallback, mantendo "sem açúcar" na validação
+        match_tokens = [
+            tok for tok in nome.split()
+            if normalize_text(tok) not in {"garrafa", "pet", "squeeze", "frasco", "embalagem", "glicerina", "com"}
+        ]
+        match_query = " ".join(match_tokens).strip() or nome
+        return fn(page, match_query, ref, exclude_keywords, search_query=fallback_query)
+    return None, None, None
 
 
 def run_favorites_mode(produto_id: str | None = None):
