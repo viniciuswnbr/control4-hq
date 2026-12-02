@@ -840,3 +840,312 @@
   opacity: 0.65;
   border-style: dashed;
 }
+
+
+/* V3: Favoritos 2x/dia, Histórico de Preços & Lista Total Sob Demanda */
+.radar-fav-actions-row {
+  display: grid;
+  grid-template-columns: 1.4fr 1fr;
+  gap: 10px;
+}
+
+@media (max-width: 600px) {
+  .radar-fav-actions-row {
+    grid-template-columns: 1fr;
+  }
+}
+
+.radar-secondary-btn {
+  min-height: 52px;
+  border: 1px solid #cbd5e1;
+  border-radius: 14px;
+  background: #f8fafc;
+  color: #0f172a;
+  font-size: 14.5px;
+  font-weight: 700;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 10px 14px;
+  transition: background 0.15s ease, border-color 0.15s ease;
+  touch-action: manipulation;
+}
+
+.radar-secondary-btn:hover:not(:disabled) {
+  background: #eff6ff;
+  border-color: #93c5fd;
+  color: #1d4ed8;
+}
+
+.radar-secondary-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.radar-manual-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.radar-manual-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1 1 260px;
+}
+
+.radar-manual-info strong {
+  font-size: 14px;
+  color: #0f172a;
+}
+
+.radar-manual-info span {
+  font-size: 12.5px;
+  color: #64748b;
+  line-height: 1.4;
+}
+
+.radar-discreet-btn {
+  min-height: 38px;
+  border: 1px solid #cbd5e1;
+  border-radius: 10px;
+  background: #ffffff;
+  color: #334155;
+  font-size: 12.5px;
+  font-weight: 700;
+  padding: 6px 12px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.radar-discreet-btn:hover:not(:disabled) {
+  background: #f8fafc;
+  border-color: #94a3b8;
+}
+
+.radar-discreet-btn:disabled {
+  opacity: 0.65;
+  cursor: not-allowed;
+}
+
+.radar-search-box {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.radar-search-icon {
+  position: absolute;
+  left: 12px;
+  color: #94a3b8;
+  pointer-events: none;
+}
+
+.radar-search-input {
+  width: 100%;
+  min-height: 40px;
+  border: 1px solid #cbd5e1;
+  border-radius: 12px;
+  background: #f8fafc;
+  color: #0f172a;
+  font-size: 13.5px;
+  font-weight: 500;
+  padding: 8px 12px 8px 36px;
+  outline: none;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.radar-search-input:focus {
+  border-color: #3b82f6;
+  background: #ffffff;
+}
+
+.radar-fav-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.radar-fav-card {
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 18px;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.03);
+}
+
+.radar-fav-card.is-record {
+  border-color: #86efac;
+  background: linear-gradient(180deg, #f0fdf4 0%, #ffffff 38%);
+}
+
+.radar-fav-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.radar-fav-title-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.radar-fav-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 800;
+  color: #0f172a;
+  line-height: 1.3;
+}
+
+.radar-record-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: #fff7ed;
+  color: #c2410c;
+  border: 1px solid #fdba74;
+  border-radius: 999px;
+  padding: 2px 8px;
+  font-size: 11px;
+  font-weight: 800;
+}
+
+.radar-fav-highlights {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.radar-hist-chip {
+  font-size: 12px;
+  color: #475569;
+  background: #f1f5f9;
+  padding: 4px 10px;
+  border-radius: 999px;
+}
+
+.radar-hist-inline {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #475569;
+}
+
+.radar-store-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+@media (max-width: 640px) {
+  .radar-store-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.radar-store-box {
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 14px;
+  padding: 11px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.radar-store-box.is-cheapest {
+  background: #ecfdf5;
+  border-color: #6ee7b7;
+}
+
+.radar-store-box.is-empty {
+  opacity: 0.72;
+  border-style: dashed;
+}
+
+.radar-store-box-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.radar-store-box-name {
+  font-size: 12.5px;
+  font-weight: 800;
+  color: #1e293b;
+}
+
+.radar-store-box-prices {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.radar-store-box-curr {
+  font-size: 18px;
+  font-weight: 800;
+  color: #0f172a;
+}
+
+.radar-store-box-curr.is-cheapest {
+  color: #15803d;
+}
+
+.radar-store-box-delta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.radar-val-prev-sm {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #64748b;
+}
+
+.radar-val-prev-sm.is-crossed {
+  text-decoration: line-through;
+}
+
+.radar-delta-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 800;
+}
+
+.radar-delta-pill.is-down {
+  background: #dcfce7;
+  color: #166534;
+}
+
+.radar-delta-pill.is-up {
+  background: #fef2f2;
+  color: #b91c1c;
+}
+
+.radar-record-mini {
+  font-size: 11px;
+  font-weight: 800;
+  color: #c2410c;
+}

@@ -346,11 +346,42 @@ def update_product_price(
 ):
     now_iso = datetime.now(timezone.utc).isoformat()
     ref = float(prod.get("preco_referencia") or 0)
-    current_price = prod.get("menor_preco_encontrado")
+    novo_preco_loja = round(float(preco_encontrado), 2)
+
+    current_price_raw = (
+        prod.get("preco_atual")
+        if prod.get("preco_atual") is not None
+        else prod.get("menor_preco_encontrado")
+    )
+    current_price = round(float(current_price_raw), 2) if current_price_raw is not None else None
 
     prices_by_store = dict(prod.get("prices_by_store") or {})
+    prev_store_entry = prices_by_store.get(mercado)
+    if not isinstance(prev_store_entry, dict):
+        prev_store_entry = {}
+
+    old_store_price_raw = prev_store_entry.get("price")
+    old_store_price = (
+        round(float(old_store_price_raw), 2)
+        if isinstance(old_store_price_raw, (int, float)) and old_store_price_raw > 0
+        else None
+    )
+    store_prev_price = prev_store_entry.get("previous_price")
+    if old_store_price is not None and old_store_price != novo_preco_loja:
+        store_prev_price = old_store_price
+
+    old_store_lowest_raw = prev_store_entry.get("lowest_price")
+    if isinstance(old_store_lowest_raw, (int, float)) and old_store_lowest_raw > 0:
+        store_lowest = round(min(float(old_store_lowest_raw), novo_preco_loja), 2)
+    elif old_store_price is not None:
+        store_lowest = round(min(old_store_price, novo_preco_loja), 2)
+    else:
+        store_lowest = novo_preco_loja
+
     prices_by_store[mercado] = {
-        "price": round(float(preco_encontrado), 2),
+        "price": novo_preco_loja,
+        "previous_price": round(float(store_prev_price), 2) if isinstance(store_prev_price, (int, float)) else None,
+        "lowest_price": store_lowest,
         "link": link,
         "matched_title": (matched_title or "")[:240] or None,
         "updated_at": now_iso,
@@ -365,31 +396,54 @@ def update_product_price(
 
     if valid_entries:
         best_store, best_entry = min(valid_entries, key=lambda kv: float(kv[1]["price"]))
-        menor_preco = float(best_entry["price"])
+        menor_preco = round(float(best_entry["price"]), 2)
         best_link = best_entry.get("link") or link
         best_title = best_entry.get("matched_title") or matched_title
     else:
         best_store = mercado
-        menor_preco = float(preco_encontrado)
+        menor_preco = novo_preco_loja
         best_link = link
         best_title = matched_title
+
+    existing_hist_raw = prod.get("menor_preco_historico")
+    if existing_hist_raw is not None and float(existing_hist_raw) > 0:
+        menor_historico = round(min(float(existing_hist_raw), menor_preco), 2)
+    else:
+        menor_historico = menor_preco
 
     desconto = ((ref - menor_preco) / ref) * 100 if ref > 0 else 0
     super_oferta = desconto >= 50.0
 
     update_payload = {
         "menor_preco_encontrado": menor_preco,
+        "preco_atual": menor_preco,
+        "menor_preco_historico": menor_historico,
         "mercado_vencedor": best_store,
         "link_oferta": best_link,
         "matched_title": (best_title or "")[:240] or None,
         "super_oferta": super_oferta,
         "atualizado_em": now_iso,
+        "ultima_atualizacao": now_iso,
         "prices_by_store": prices_by_store,
     }
-    if current_price is not None and float(current_price) != menor_preco:
+    if current_price is not None and current_price != menor_preco:
         update_payload["preco_anterior"] = current_price
+        prod["preco_anterior"] = current_price
 
-    optional_cols = {"prices_by_store", "preco_anterior", "matched_title"}
+    prod["preco_atual"] = menor_preco
+    prod["menor_preco_encontrado"] = menor_preco
+    prod["menor_preco_historico"] = menor_historico
+    prod["ultima_atualizacao"] = now_iso
+    prod["atualizado_em"] = now_iso
+
+    optional_cols = {
+        "prices_by_store",
+        "preco_anterior",
+        "preco_atual",
+        "menor_preco_historico",
+        "ultima_atualizacao",
+        "matched_title",
+    }
     for _ in range(len(optional_cols) + 1):
         try:
             supabase.table("radar_produtos").update(update_payload).eq("id", prod["id"]).execute()
@@ -625,12 +679,12 @@ def processar_execucao(execucao: dict):
 
 
 def parse_args():
-    parser = argparse.ArgumentParser(description="Radar Ofertas V2 Worker")
+    parser = argparse.ArgumentParser(description="Radar Ofertas V3 Worker")
     parser.add_argument(
         "--mode",
-        choices=["daemon", "favorites", "store"],
-        default="daemon",
-        help="Modo de execução: daemon (polling), favorites (favoritos) ou store (bloco por loja)",
+        choices=["favorites", "all", "daemon", "store"],
+        default="favorites",
+        help="Modo de execução: favorites (padrão diário), all (manual 21 itens), daemon (polling) ou store (bloco por loja)",
     )
     parser.add_argument(
         "--store",
@@ -645,13 +699,16 @@ if __name__ == "__main__":
     args = parse_args()
 
     if args.mode == "favorites":
-        print("Radar Worker V2 — Modo Favoritos...")
+        print("Radar Worker V3 — Modo Favoritos (3 supermercados)...")
         run_favorites_mode()
+    elif args.mode == "all":
+        print("Radar Worker V3 — Modo Lista Total Manual (21 itens nos 3 supermercados)...")
+        run_store_mode("all")
     elif args.mode == "store":
-        print(f"Radar Worker V2 — Modo Bloco ({args.store})...")
+        print(f"Radar Worker V3 — Modo Bloco ({args.store})...")
         run_store_mode(args.store)
     else:
-        print("Radar Worker V2 (Daemon: Tauste, Carrefour, Nagumo + Favoritos) ativo...")
+        print("Radar Worker V3 (Daemon: Tauste, Carrefour, Nagumo + Favoritos) ativo...")
         while True:
             try:
                 res = (
