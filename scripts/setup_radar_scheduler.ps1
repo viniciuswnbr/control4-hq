@@ -25,8 +25,8 @@ if (-not (Test-Path $WorkerScript)) {
 }
 
 $Schedules = @(
-    @{ Name = "RadarOfertas_Manha_07h"; Time = "07:00"; Description = "Radar Ofertas V3 — Atualização automática dos Favoritos às 07:00" },
-    @{ Name = "RadarOfertas_Tarde_16h"; Time = "16:00"; Description = "Radar Ofertas V3 — Atualização automática dos Favoritos às 16:00" }
+    @{ Name = "RadarOfertas_Manha_07h"; Time = "07:00"; Description = "Radar Ofertas V3 - Atualizacao automatica dos Favoritos as 07:00" },
+    @{ Name = "RadarOfertas_Tarde_16h"; Time = "16:00"; Description = "Radar Ofertas V3 - Atualizacao automatica dos Favoritos as 16:00" }
 );
 
 $Settings = New-ScheduledTaskSettingsSet `
