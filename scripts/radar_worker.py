@@ -337,6 +337,110 @@ STORE_FETCHERS = {
 }
 
 
+CATALOG_DISCOVERY_TERMS = [
+    ("leite", "Laticínios"),
+    ("queijo", "Laticínios"),
+    ("manteiga", "Laticínios"),
+    ("iogurte", "Laticínios"),
+    ("arroz", "Mercearia"),
+    ("feijao", "Mercearia"),
+    ("cafe", "Mercearia"),
+    ("oleo", "Mercearia"),
+    ("azeite", "Mercearia"),
+    ("acucar", "Mercearia"),
+    ("macarrao", "Mercearia"),
+    ("molho", "Mercearia"),
+    ("biscoito", "Mercearia"),
+    ("frango", "Carnes & Frios"),
+    ("carne", "Carnes & Frios"),
+    ("ovos", "Carnes & Frios"),
+    ("banana", "Hortifruti"),
+    ("tomate", "Hortifruti"),
+    ("batata", "Hortifruti"),
+    ("sabao", "Limpeza & Higiene"),
+    ("detergente", "Limpeza & Higiene"),
+    ("papel higienico", "Limpeza & Higiene"),
+    ("refrigerante", "Bebidas"),
+    ("cerveja", "Bebidas"),
+]
+
+
+def explorar_carrefour(page, termo: str) -> list[tuple[str, float, str]]:
+    items = []
+    try:
+        url = f"https://mercado.carrefour.com.br/busca/{urllib.parse.quote(termo)}"
+        page.goto(url, timeout=15000, wait_until="domcontentloaded")
+        page.wait_for_timeout(2500)
+        cards = page.evaluate("""() => {
+            return Array.from(document.querySelectorAll('a[href*="/produto/"]')).slice(0, 30).map(a => ({
+                href: a.getAttribute('href') || '',
+                title: (a.querySelector('h2, h3')?.innerText || a.innerText || '').replace(/\\s+/g, ' ').trim(),
+                text: (a.innerText || '').replace(/\\s+/g, ' ').trim()
+            })).filter(c => c.title && c.text.includes('R$') && c.text.length < 320);
+        }""")
+        for c in cards:
+            price = extract_best_price_from_text(c["text"])
+            if price:
+                link = f"https://mercado.carrefour.com.br{c['href']}" if c["href"].startswith("/") else url
+                items.append((c["title"][:220], round(price, 2), link))
+    except Exception:
+        pass
+    return items
+
+
+def explorar_tauste(page, termo: str) -> list[tuple[str, float, str]]:
+    items = []
+    try:
+        url = f"https://tauste.com.br/taubate/catalogsearch/result/?q={urllib.parse.quote_plus(termo)}"
+        page.goto(url, timeout=15000, wait_until="domcontentloaded")
+        page.wait_for_timeout(2000)
+        cards = page.evaluate("""() => {
+            return Array.from(document.querySelectorAll('.product-item')).slice(0, 30).map(el => ({
+                title: (el.querySelector('.product-item-name a')?.innerText || '').replace(/\\s+/g, ' ').trim(),
+                priceText: (el.querySelector('[data-price-type="finalPrice"] .price, .price-box .price')?.innerText || '').replace(/\\s+/g, ' ').trim(),
+                href: el.querySelector('.product-item-name a')?.getAttribute('href') || ''
+            })).filter(c => c.title && c.priceText);
+        }""")
+        for c in cards:
+            price = extract_best_price_from_text(c["priceText"])
+            if price:
+                items.append((c["title"][:220], round(price, 2), c["href"] or url))
+    except Exception:
+        pass
+    return items
+
+
+def explorar_nagumo(page, termo: str) -> list[tuple[str, float, str]]:
+    items = []
+    try:
+        url = f"https://www.nagumo.com.br/busca?q={urllib.parse.quote_plus(termo)}"
+        page.goto(url, timeout=15000, wait_until="domcontentloaded")
+        page.wait_for_timeout(2200)
+        cards = page.evaluate("""() => {
+            return Array.from(document.querySelectorAll('.productCard, [class*="productCard"]')).slice(0, 30).map(el => ({
+                text: (el.innerText || '').replace(/\\s+/g, ' ').trim(),
+                href: el.querySelector('a[href]')?.getAttribute('href') || ''
+            })).filter(c => c.text.includes('R$') && !c.text.includes('Produto Indisponível'));
+        }""")
+        for c in cards:
+            price = extract_best_price_from_text(c["text"])
+            if price:
+                href = c["href"]
+                link = f"https://www.nagumo.com.br{href}" if href.startswith("/") else (href or url)
+                clean_title = re.sub(r"\s*R\$\s*[\d.,]+.*$", "", c["text"]).strip() or c["text"][:140]
+                items.append((clean_title[:220], round(price, 2), link))
+    except Exception:
+        pass
+    return items
+
+
+STORE_EXPLORERS = {
+    "Tauste": explorar_tauste,
+    "Carrefour": explorar_carrefour,
+    "Nagumo": explorar_nagumo,
+}
+
+
 def update_product_price(
     prod: dict,
     preco_encontrado: float,
@@ -616,6 +720,59 @@ def run_store_mode(store_arg: str = "all"):
         browser.close()
 
 
+def run_explore_catalog_mode(store_arg: str = "all", termo: str | None = None):
+    """Explora os catálogos de Tauste, Carrefour e Nagumo e salva itens descobertos em radar_catalogo_descoberta."""
+    stores = ACTIVE_STORES if store_arg == "all" else [store_arg]
+    clean_term = (termo or "").strip()
+    term_pairs = [(clean_term, "Busca")] if clean_term else CATALOG_DISCOVERY_TERMS
+
+    with sync_playwright() as p:
+        browser = p.chromium.launch(headless=True)
+        context = browser.new_context(
+            locale="pt-BR",
+            user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+        )
+        page = context.new_page()
+        otimizar_pagina(page)
+
+        for store in stores:
+            if store not in STORE_EXPLORERS:
+                continue
+            explorer_fn = STORE_EXPLORERS[store]
+            print(f"[EXPLORE] Varrendo catálogo de {store} ({len(term_pairs)} termo(s))...")
+
+            for search_q, cat_label in term_pairs:
+                found = explorer_fn(page, search_q)
+                if not found:
+                    continue
+
+                now_iso = datetime.now(timezone.utc).isoformat()
+                dedup: dict[str, dict] = {}
+                for title, price, link in found:
+                    dedup[title] = {
+                        "supermarket": store,
+                        "title": title,
+                        "price": price,
+                        "link": link,
+                        "category": cat_label,
+                        "search_term": search_q,
+                        "updated_at": now_iso,
+                    }
+
+                rows = list(dedup.values())
+                try:
+                    supabase.table("radar_catalogo_descoberta").upsert(
+                        rows, on_conflict="supermarket,title"
+                    ).execute()
+                    print(f"  [{store}] '{search_q}': {len(rows)} itens catalogados")
+                except Exception as exc:
+                    print(f"  [{store}] Aviso ao salvar '{search_q}' em radar_catalogo_descoberta: {exc}")
+
+            gc.collect()
+
+        browser.close()
+
+
 def pode_rodar_geral() -> bool:
     res = (
         supabase.table("radar_execucoes")
@@ -654,6 +811,12 @@ def processar_execucao(execucao: dict):
             run_favorites_mode()
         elif tipo == "individual" and produto_id:
             run_favorites_mode(produto_id=produto_id)
+        elif tipo == "explorar_catalogo":
+            if "|" in store_filter:
+                store_part, term_part = store_filter.split("|", 1)
+                run_explore_catalog_mode(store_part or "all", term_part or None)
+            else:
+                run_explore_catalog_mode(store_filter or "all", None)
         elif tipo in ("sync_all", "geral"):
             run_store_mode("all")
         elif tipo == "bloco":
@@ -682,15 +845,20 @@ def parse_args():
     parser = argparse.ArgumentParser(description="Radar Ofertas V3 Worker")
     parser.add_argument(
         "--mode",
-        choices=["favorites", "all", "daemon", "store"],
+        choices=["favorites", "all", "explore", "daemon", "store"],
         default="favorites",
-        help="Modo de execução: favorites (padrão diário), all (manual 21 itens), daemon (polling) ou store (bloco por loja)",
+        help="Modo de execução: favorites (padrão diário), all (manual 21 itens), explore (descobrir catálogo), daemon (polling) ou store (bloco por loja)",
     )
     parser.add_argument(
         "--store",
         choices=["Tauste", "Carrefour", "Nagumo", "all"],
         default="all",
-        help="Supermercado alvo quando --mode store",
+        help="Supermercado alvo quando --mode store ou --mode explore",
+    )
+    parser.add_argument(
+        "--termo",
+        default="",
+        help="Termo opcional de busca quando --mode explore",
     )
     return parser.parse_args()
 
@@ -704,6 +872,9 @@ if __name__ == "__main__":
     elif args.mode == "all":
         print("Radar Worker V3 — Modo Lista Total Manual (21 itens nos 3 supermercados)...")
         run_store_mode("all")
+    elif args.mode == "explore":
+        print(f"Radar Worker V3 — Modo Explorar Catálogo ({args.store}, termo='{args.termo}')...")
+        run_explore_catalog_mode(args.store, args.termo or None)
     elif args.mode == "store":
         print(f"Radar Worker V3 — Modo Bloco ({args.store})...")
         run_store_mode(args.store)

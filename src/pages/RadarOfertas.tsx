@@ -6,10 +6,12 @@ import {
   Check,
   CheckCircle2,
   ClipboardList,
+  Compass,
   ExternalLink,
   Flame,
   Loader2,
   MapPin,
+  Plus,
   RefreshCw,
   Search,
   ShoppingBasket,
@@ -84,6 +86,17 @@ interface DeliveryShortcut {
   subtitle: string;
   href: string;
   brandClass: string;
+}
+
+interface CatalogoDescobertaItem {
+  id: string;
+  supermarket: StoreName | string;
+  title: string;
+  price: number | null;
+  link?: string | null;
+  category?: string | null;
+  search_term?: string | null;
+  updated_at?: string | null;
 }
 
 const SUPERMARKETS_ORDER = ['Tauste', 'Carrefour', 'Nagumo'] as const;
@@ -305,7 +318,7 @@ function sortByDesconto(items: RadarProduto[]): RadarProduto[] {
 }
 
 export function RadarOfertas() {
-  const [mainTab, setMainTab] = useState<'favoritos' | 'catalogo' | 'delivery'>('favoritos');
+  const [mainTab, setMainTab] = useState<'favoritos' | 'catalogo' | 'explorar' | 'delivery'>('favoritos');
   const [storeFilter, setStoreFilter] = useState<'Todos' | StoreName>('Todos');
   const [categoryFilter, setCategoryFilter] = useState<string>('Todas');
   const [onlyPromocoes, setOnlyPromocoes] = useState(false);
@@ -315,6 +328,16 @@ export function RadarOfertas() {
   const [produtos, setProdutos] = useState<RadarProduto[]>([]);
   const [syncList, setSyncList] = useState<RadarSupermarketSync[]>(DEFAULT_SYNC_ROWS);
   const [loadingProdutos, setLoadingProdutos] = useState(true);
+
+  const [catalogoDescoberto, setCatalogoDescoberto] = useState<CatalogoDescobertaItem[]>([]);
+  const [loadingDescoberta, setLoadingDescoberta] = useState(true);
+  const [exploreTerm, setExploreTerm] = useState('');
+  const [exploreStoreFilter, setExploreStoreFilter] = useState<'Todos' | StoreName>('Todos');
+  const [exploreFilterText, setExploreFilterText] = useState('');
+  const [exploreExecStatus, setExploreExecStatus] = useState<string | null>(null);
+  const [submittingExplore, setSubmittingExplore] = useState(false);
+  const [selectedCatalogIds, setSelectedCatalogIds] = useState<string[]>([]);
+  const [addingCatalogIds, setAddingCatalogIds] = useState<Record<string, boolean>>({});
 
   const [favoritesExecStatus, setFavoritesExecStatus] = useState<string | null>(null);
   const [submittingFavorites, setSubmittingFavorites] = useState(false);
@@ -341,6 +364,19 @@ export function RadarOfertas() {
     setLoadingProdutos(false);
   }, []);
 
+  const loadCatalogoDescoberto = useCallback(async () => {
+    const { data, error } = await supabase
+      .from('radar_catalogo_descoberta')
+      .select('*')
+      .order('updated_at', { ascending: false })
+      .limit(500);
+
+    if (!error && data) {
+      setCatalogoDescoberto(data as CatalogoDescobertaItem[]);
+    }
+    setLoadingDescoberta(false);
+  }, []);
+
   const loadSyncStatus = useCallback(async () => {
     const { data } = await supabase.from('radar_supermarket_sync').select('*');
 
@@ -361,9 +397,9 @@ export function RadarOfertas() {
     const { data } = await supabase
       .from('radar_execucoes')
       .select('*')
-      .in('tipo', ['favoritos', 'bloco', 'sync_all'])
+      .in('tipo', ['favoritos', 'bloco', 'sync_all', 'explorar_catalogo'])
       .order('criado_em', { ascending: false })
-      .limit(10);
+      .limit(15);
 
     if (!data) return;
     const rows = data as RadarExecucao[];
@@ -391,6 +427,18 @@ export function RadarOfertas() {
         setBlockAllExecStatus(null);
       }
     }
+
+    const latestExplore = rows.find((r) => r.tipo === 'explorar_catalogo');
+    if (latestExplore) {
+      const ts = getExecucaoTimestamp(latestExplore);
+      const ageMs = ts ? Date.now() - new Date(ts).getTime() : 0;
+      const isFresh = Number.isFinite(ageMs) && ageMs < STALE_EXECUCAO_MS;
+      if (isFresh && (latestExplore.status === 'pendente' || latestExplore.status === 'rodando')) {
+        setExploreExecStatus(latestExplore.status);
+      } else {
+        setExploreExecStatus(null);
+      }
+    }
   }, []);
 
   useEffect(() => {
@@ -413,10 +461,15 @@ export function RadarOfertas() {
   }, []);
 
   useEffect(() => {
-    void Promise.all([loadProdutos(), loadSyncStatus(), loadLatestExecucoes()]);
+    void Promise.all([
+      loadProdutos(),
+      loadCatalogoDescoberto(),
+      loadSyncStatus(),
+      loadLatestExecucoes(),
+    ]);
 
     const channel = supabase
-      .channel('radar-ofertas-v2-1-realtime')
+      .channel('radar-ofertas-v3-realtime')
       .on(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'radar_execucoes' },
@@ -436,6 +489,22 @@ export function RadarOfertas() {
             } else if (row.status === 'erro') {
               setFavoritesExecStatus(null);
               setErrorMsg('Erro ao atualizar preços dos favoritos.');
+            }
+            return;
+          }
+
+          if (row.tipo === 'explorar_catalogo') {
+            if (row.status === 'pendente' || row.status === 'rodando') {
+              setExploreExecStatus(row.status);
+              setShowSuccessBanner(false);
+            } else if (row.status === 'concluido') {
+              setExploreExecStatus(null);
+              setSuccessMessage('Catálogo dos supermercados atualizado com novos itens!');
+              setShowSuccessBanner(true);
+              void loadCatalogoDescoberto();
+            } else if (row.status === 'erro') {
+              setExploreExecStatus(null);
+              setErrorMsg('Erro ao explorar catálogo dos supermercados.');
             }
             return;
           }
@@ -470,12 +539,19 @@ export function RadarOfertas() {
           void loadProdutos();
         }
       )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'radar_catalogo_descoberta' },
+        () => {
+          void loadCatalogoDescoberto();
+        }
+      )
       .subscribe();
 
     return () => {
       void supabase.removeChannel(channel);
     };
-  }, [loadProdutos, loadSyncStatus, loadLatestExecucoes]);
+  }, [loadProdutos, loadCatalogoDescoberto, loadSyncStatus, loadLatestExecucoes]);
 
   const anyStoreUpdating = useMemo(
     () => syncList.some((s) => s.status === 'updating'),
@@ -652,6 +728,145 @@ export function RadarOfertas() {
       setErrorMsg('Não foi possível atualizar o favorito.');
       void loadProdutos();
     }
+  };
+
+  const isExploringCatalog =
+    submittingExplore ||
+    exploreExecStatus === 'pendente' ||
+    exploreExecStatus === 'rodando';
+
+  const existingProductNames = useMemo(() => {
+    const set = new Set<string>();
+    produtos.forEach((p) => {
+      const n = getProdutoNome(p).trim().toLowerCase();
+      if (n) set.add(n);
+      if (p.matched_title) set.add(p.matched_title.trim().toLowerCase());
+    });
+    return set;
+  }, [produtos]);
+
+  const catalogoDescobertoFiltrado = useMemo(() => {
+    const q = exploreFilterText.trim().toLowerCase();
+    return catalogoDescoberto.filter((item) => {
+      if (exploreStoreFilter !== 'Todos' && item.supermarket !== exploreStoreFilter) {
+        return false;
+      }
+      if (q) {
+        const title = item.title.toLowerCase();
+        const cat = (item.category || '').toLowerCase();
+        const term = (item.search_term || '').toLowerCase();
+        if (!title.includes(q) && !cat.includes(q) && !term.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [catalogoDescoberto, exploreStoreFilter, exploreFilterText]);
+
+  const handleExplorarCatalogo = async (customTerm?: string) => {
+    setErrorMsg(null);
+    setShowSuccessBanner(false);
+    setSubmittingExplore(true);
+
+    const termClean = (customTerm || '').trim();
+    const storeFilterVal = termClean ? `all|${termClean}` : 'all';
+
+    const { error } = await supabase.from('radar_execucoes').insert({
+      tipo: 'explorar_catalogo',
+      store_filter: storeFilterVal,
+      status: 'pendente',
+    });
+
+    setSubmittingExplore(false);
+
+    if (error) {
+      setErrorMsg(`Erro ao iniciar exploração do catálogo: ${error.message}`);
+      return;
+    }
+
+    setExploreExecStatus('pendente');
+  };
+
+  const handleToggleSelectCatalogItem = (id: string) => {
+    setSelectedCatalogIds((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+    );
+  };
+
+  const handleAddDiscoveredItems = async (
+    itemsToAdd: CatalogoDescobertaItem[],
+    markFavorite: boolean
+  ) => {
+    if (itemsToAdd.length === 0) return;
+    setErrorMsg(null);
+    setShowSuccessBanner(false);
+
+    const loadingPatch: Record<string, boolean> = {};
+    itemsToAdd.forEach((it) => {
+      loadingPatch[it.id] = true;
+    });
+    setAddingCatalogIds((prev) => ({ ...prev, ...loadingPatch }));
+
+    const nowIso = new Date().toISOString();
+    const rowsToInsert = itemsToAdd
+      .filter((it) => !existingProductNames.has(it.title.trim().toLowerCase()))
+      .map((it) => {
+        const priceVal = typeof it.price === 'number' && it.price > 0 ? it.price : null;
+        return {
+          nome: it.title,
+          preco_referencia: priceVal ?? 10,
+          menor_preco_encontrado: priceVal,
+          preco_atual: priceVal,
+          menor_preco_historico: priceVal,
+          mercado_vencedor: it.supermarket,
+          link_oferta: it.link || null,
+          exact_url: it.link || null,
+          matched_title: it.title,
+          category: it.category || 'Geral',
+          is_favorite: markFavorite,
+          is_curated: false,
+          monitorado: true,
+          atualizado_em: nowIso,
+          ultima_atualizacao: nowIso,
+          prices_by_store: priceVal
+            ? {
+                [it.supermarket]: {
+                  price: priceVal,
+                  previous_price: null,
+                  lowest_price: priceVal,
+                  link: it.link || null,
+                  matched_title: it.title,
+                  updated_at: nowIso,
+                },
+              }
+            : {},
+        };
+      });
+
+    if (rowsToInsert.length > 0) {
+      const { error } = await supabase.from('radar_produtos').insert(rowsToInsert);
+      if (error) {
+        setErrorMsg(`Erro ao adicionar item(ns): ${error.message}`);
+      } else {
+        setSuccessMessage(
+          `${rowsToInsert.length} ${rowsToInsert.length === 1 ? 'item adicionado' : 'itens adicionados'} à sua lista${markFavorite ? ' e aos Favoritos' : ''}!`
+        );
+        setShowSuccessBanner(true);
+        setSelectedCatalogIds((prev) =>
+          prev.filter((id) => !itemsToAdd.some((it) => it.id === id))
+        );
+        await loadProdutos();
+      }
+    } else {
+      setSuccessMessage('Os itens selecionados já estão na sua lista.');
+      setShowSuccessBanner(true);
+    }
+
+    setAddingCatalogIds((prev) => {
+      const next = { ...prev };
+      itemsToAdd.forEach((it) => {
+        delete next[it.id];
+      });
+      return next;
+    });
   };
 
   const isUpdatingFavorites =
@@ -1035,7 +1250,7 @@ export function RadarOfertas() {
           <h1 className="radar-title">Radar de Ofertas</h1>
 
           {/* Abas Principais */}
-          <div className="radar-main-tabs radar-main-tabs-3" role="tablist" aria-label="Navegação">
+          <div className="radar-main-tabs radar-main-tabs-4" role="tablist" aria-label="Navegação">
             <button
               type="button"
               role="tab"
@@ -1056,6 +1271,17 @@ export function RadarOfertas() {
             >
               <Store size={16} />
               Lista Total ({produtos.length})
+            </button>
+
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mainTab === 'explorar'}
+              className={`radar-main-tab ${mainTab === 'explorar' ? 'is-active' : ''}`}
+              onClick={() => setMainTab('explorar')}
+            >
+              <Compass size={16} />
+              Explorar Catálogo ({catalogoDescoberto.length})
             </button>
 
             <button
@@ -1390,7 +1616,246 @@ export function RadarOfertas() {
           </section>
         )}
 
-        {/* ABA 3: DELIVERY */}
+        {/* ABA 3: 🧭 EXPLORAR CATÁLOGO DOS SUPERMERCADOS */}
+        {mainTab === 'explorar' && (
+          <section className="radar-section">
+            <div className="radar-toolbar-card">
+              <div className="radar-explore-top">
+                <div className="radar-search-box" style={{ flex: '1 1 240px' }}>
+                  <Search size={16} className="radar-search-icon" />
+                  <input
+                    type="search"
+                    className="radar-search-input"
+                    value={exploreTerm}
+                    onChange={(e) => setExploreTerm(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && exploreTerm.trim() && !isExploringCatalog) {
+                        void handleExplorarCatalogo(exploreTerm);
+                      }
+                    }}
+                    placeholder="Buscar produto nos 3 mercados (ex: iogurte, cerveja, fralda...)"
+                    aria-label="Termo para descobrir no catálogo dos supermercados"
+                  />
+                </div>
+
+                <button
+                  type="button"
+                  className="radar-primary-btn radar-explore-btn"
+                  onClick={() => void handleExplorarCatalogo(exploreTerm)}
+                  disabled={isExploringCatalog || !exploreTerm.trim()}
+                >
+                  {isExploringCatalog ? (
+                    <>
+                      <Loader2 size={17} className="radar-spinner" />
+                      Consultando lojas...
+                    </>
+                  ) : (
+                    <>
+                      <Search size={17} />
+                      Buscar nos 3 Mercados
+                    </>
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  className="radar-discreet-btn"
+                  onClick={() => void handleExplorarCatalogo()}
+                  disabled={isExploringCatalog}
+                >
+                  <Compass size={15} />
+                  Varrer Catálogo Geral
+                </button>
+              </div>
+
+              {isExploringCatalog && (
+                <div className="radar-status-banner radar-status-running" role="status">
+                  <Loader2 size={18} className="radar-spinner" />
+                  <span>
+                    Descobrindo produtos disponíveis em Tauste, Carrefour e Nagumo...
+                  </span>
+                </div>
+              )}
+
+              <p className="radar-favorites-hint">
+                Descubra os itens disponíveis nos catálogos de <strong>Tauste</strong>,{' '}
+                <strong>Carrefour</strong> e <strong>Nagumo</strong> e selecione quais deseja
+                adicionar à sua lista monitorada ou aos <strong>Favoritos</strong>.
+              </p>
+            </div>
+
+            {/* Filtros locais e Barra de Seleção Múltipla */}
+            <div className="radar-filters-card">
+              <div className="radar-search-box">
+                <Search size={16} className="radar-search-icon" />
+                <input
+                  type="search"
+                  className="radar-search-input"
+                  value={exploreFilterText}
+                  onChange={(e) => setExploreFilterText(e.target.value)}
+                  placeholder="Filtrar itens já descobertos abaixo..."
+                  aria-label="Filtrar catálogo descoberto"
+                />
+              </div>
+
+              <div className="radar-explore-filter-row">
+                <div className="radar-chip-row">
+                  {(['Todos', 'Tauste', 'Carrefour', 'Nagumo'] as const).map((store) => (
+                    <button
+                      key={store}
+                      type="button"
+                      className={`radar-filter-pill ${
+                        exploreStoreFilter === store ? 'is-active-blue' : ''
+                      }`}
+                      onClick={() => setExploreStoreFilter(store)}
+                    >
+                      {store}
+                    </button>
+                  ))}
+                </div>
+
+                {selectedCatalogIds.length > 0 && (
+                  <div className="radar-bulk-actions">
+                    <button
+                      type="button"
+                      className="radar-bulk-btn"
+                      onClick={() =>
+                        void handleAddDiscoveredItems(
+                          catalogoDescoberto.filter((it) => selectedCatalogIds.includes(it.id)),
+                          false
+                        )
+                      }
+                    >
+                      <Plus size={14} />
+                      Monitorar ({selectedCatalogIds.length})
+                    </button>
+                    <button
+                      type="button"
+                      className="radar-bulk-btn is-fav"
+                      onClick={() =>
+                        void handleAddDiscoveredItems(
+                          catalogoDescoberto.filter((it) => selectedCatalogIds.includes(it.id)),
+                          true
+                        )
+                      }
+                    >
+                      <Star size={14} fill="#f59e0b" />
+                      Favoritar ({selectedCatalogIds.length})
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {loadingDescoberta ? (
+              <div className="radar-empty-state">
+                <Loader2
+                  size={22}
+                  className="radar-spinner"
+                  style={{ margin: '0 auto 8px', display: 'block' }}
+                />
+                Carregando catálogo descoberto...
+              </div>
+            ) : catalogoDescobertoFiltrado.length === 0 ? (
+              <div className="radar-empty-state">
+                <Compass
+                  size={28}
+                  style={{ margin: '0 auto 8px', display: 'block', color: '#64748b' }}
+                />
+                Nenhum item descoberto ainda. Digite um produto acima e clique em{' '}
+                <strong>Buscar nos 3 Mercados</strong> ou clique em{' '}
+                <strong>Varrer Catálogo Geral</strong>.
+              </div>
+            ) : (
+              <div className="radar-explore-grid">
+                {catalogoDescobertoFiltrado.map((item) => {
+                  const alreadyInList = existingProductNames.has(
+                    item.title.trim().toLowerCase()
+                  );
+                  const isSelected = selectedCatalogIds.includes(item.id);
+                  const isAdding = Boolean(addingCatalogIds[item.id]);
+
+                  return (
+                    <div
+                      key={item.id}
+                      className={`radar-explore-card ${isSelected ? 'is-selected' : ''} ${
+                        alreadyInList ? 'is-added' : ''
+                      }`}
+                    >
+                      <div className="radar-explore-card-top">
+                        <label className="radar-explore-check">
+                          <input
+                            type="checkbox"
+                            checked={isSelected}
+                            disabled={alreadyInList}
+                            onChange={() => handleToggleSelectCatalogItem(item.id)}
+                          />
+                          <span className="radar-market-badge">{item.supermarket}</span>
+                        </label>
+
+                        {item.category && (
+                          <span className="radar-category-chip">{item.category}</span>
+                        )}
+                      </div>
+
+                      <div className="radar-explore-title">{item.title}</div>
+
+                      <div className="radar-explore-price-row">
+                        <span className="radar-val-current">
+                          {typeof item.price === 'number' && item.price > 0
+                            ? formatBRL(item.price)
+                            : 'Sob consulta'}
+                        </span>
+                        {item.link && (
+                          <a
+                            href={item.link}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="radar-link-mini"
+                          >
+                            Ver na loja <ExternalLink size={12} />
+                          </a>
+                        )}
+                      </div>
+
+                      <div className="radar-explore-actions">
+                        {alreadyInList ? (
+                          <span className="radar-added-badge">
+                            <Check size={14} />
+                            Na sua lista
+                          </span>
+                        ) : (
+                          <>
+                            <button
+                              type="button"
+                              className="radar-discreet-btn"
+                              disabled={isAdding}
+                              onClick={() => void handleAddDiscoveredItems([item], false)}
+                            >
+                              <Plus size={14} />
+                              Monitorar
+                            </button>
+                            <button
+                              type="button"
+                              className="radar-star-btn"
+                              disabled={isAdding}
+                              onClick={() => void handleAddDiscoveredItems([item], true)}
+                            >
+                              <Star size={14} />
+                              Favoritar
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+        )}
+
+        {/* ABA 4: DELIVERY */}
         {mainTab === 'delivery' && (
           <section className="radar-section">
             <div className="radar-section-header">
