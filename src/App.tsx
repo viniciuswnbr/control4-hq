@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useState } from 'react';
-import { BookOpen, Building2, Check, Copy, FolderOpen, LayoutDashboard, Network, Terminal } from 'lucide-react';
+import { BookOpen, Building2, Check, Copy, FolderOpen, LayoutDashboard, Network, Terminal, TrendingUp } from 'lucide-react';
 import { supabase } from './lib/supabase';
 import { BoardroomTab } from './components/BoardroomTab';
 import { CommandCenterTab, type LaunchFeedback } from './components/CommandCenterTab';
 import { EcosystemMapTab } from './components/EcosystemMapTab';
 import { LivroCotocopositivoTab } from './components/LivroCotocopositivoTab';
+import { SalesFunnelTab } from './components/SalesFunnelTab';
 import {
   checkBridgeHealth,
   launchLocalProject,
@@ -12,12 +13,13 @@ import {
 } from './lib/projectLauncher';
 import type { Agent, ExecutionLog, Mission, MissionStatus, TaskType } from './types/hq';
 
-type ActiveTab = 'command-center' | 'boardroom' | 'ecosystem' | 'livro';
+type ActiveTab = 'command-center' | 'boardroom' | 'ecosystem' | 'livro' | 'sales';
 
 export function App() {
   const [activeTab, setActiveTab] = useState<ActiveTab>(() => {
     if (window.location.pathname === '/ecossistema') return 'ecosystem';
     if (window.location.pathname === '/livro') return 'livro';
+    if (window.location.pathname === '/vendas') return 'sales';
     return 'command-center';
   });
   const [connStatus, setConnStatus] = useState<string>('● Conectando...');
@@ -410,6 +412,17 @@ Responda APENAS com um array JSON válido de 3 strings curtas e diretas (sem mar
           <BookOpen size={16} />
           Livro Cotocopositivo
         </button>
+        <button
+          type="button"
+          className={`nav-tab ${activeTab === 'sales' ? 'active' : ''}`}
+          onClick={() => {
+            setActiveTab('sales');
+            window.history.replaceState(null, '', '/vendas');
+          }}
+        >
+          <TrendingUp size={16} />
+          Vendas &amp; Funil
+        </button>
       </nav>
 
       {activeTab === 'command-center' ? (
@@ -439,8 +452,10 @@ Responda APENAS com um array JSON válido de 3 strings curtas e diretas (sem mar
         />
       ) : activeTab === 'ecosystem' ? (
         <EcosystemMapTab />
-      ) : (
+      ) : activeTab === 'livro' ? (
         <LivroCotocopositivoTab />
+      ) : (
+        <SalesFunnelTab />
       )}
 
       {/* Modal Nova Missão / Ideia */}
