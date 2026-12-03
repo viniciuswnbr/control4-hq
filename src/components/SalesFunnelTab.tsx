@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   Copy,
   ExternalLink,
+  Layers,
   RefreshCw,
   ShoppingBag,
   TrendingUp,
@@ -14,9 +15,13 @@ import { supabase } from '../lib/supabase';
 
 interface CheckoutHealthItem {
   id: string;
-  brand: string;
+  brand: 'CotocoPositivo' | 'Control 4 Sistemas';
+  category: string;
+  productType: string;
   name: string;
   url: string;
+  salesPageUrl: string;
+  deliverableStatus: string;
   price: number | null;
   ok: boolean;
   httpStatus: number;
@@ -54,8 +59,12 @@ const DEFAULT_CHECKOUTS: CheckoutHealthItem[] = [
   {
     id: 'desafio-30-dias',
     brand: 'CotocoPositivo',
+    category: 'Clareza Mental & Rotina',
+    productType: 'eBook + Planner A4',
     name: 'Desafio 30 Dias de Clareza Mental',
     url: 'https://pay.hotmart.com/L108783003K?off=tjxbvq00',
+    salesPageUrl: 'https://cotocopositivo.vercel.app/desafio-30-dias',
+    deliverableStatus: 'PDF local validado (7 págs)',
     price: 19.9,
     ok: true,
     httpStatus: 0,
@@ -63,26 +72,38 @@ const DEFAULT_CHECKOUTS: CheckoutHealthItem[] = [
   {
     id: 'bem-estar-3-etapas',
     brand: 'CotocoPositivo',
+    category: 'Positividade & Rotina',
+    productType: 'eBook',
     name: 'Técnicas Simples de Bem-Estar em 3 Etapas',
     url: 'https://pay.hotmart.com/Y105534592Y',
+    salesPageUrl: 'https://go.hotmart.com/Y105534592Y?dp=1',
+    deliverableStatus: 'Publicado na Hotmart',
     price: null,
     ok: true,
     httpStatus: 0,
   },
   {
     id: 'multi-agentes-ia',
-    brand: 'CotocoPositivo',
+    brand: 'Control 4 Sistemas',
+    category: 'IA & Automação (T.I.)',
+    productType: 'eBook Técnico',
     name: 'Criando Meu Primeiro Multi-Agentes de IA',
     url: 'https://pay.hotmart.com/N105811785J',
+    salesPageUrl: 'https://control4sistemas.com.br/conteudos',
+    deliverableStatus: 'Publicado na Hotmart',
     price: null,
     ok: true,
     httpStatus: 0,
   },
   {
-    id: 'vitrine-express',
+    id: 'robo-carrosseis-ia',
     brand: 'Control 4 Sistemas',
-    name: 'Vitrine Express (Contratação 100% Online)',
+    category: 'IA & Automação (T.I.)',
+    productType: 'Código Fonte + Guia',
+    name: 'Do Zero ao Piloto Automático: Robô de Carrosséis com IA',
     url: 'https://pay.hotmart.com/W108591562M',
+    salesPageUrl: 'https://control4sistemas.com.br/conteudos',
+    deliverableStatus: 'Publicado na Hotmart',
     price: null,
     ok: true,
     httpStatus: 0,
@@ -223,6 +244,105 @@ export function SalesFunnelTab() {
   const approvedSales = salesEvents.filter((e) => e.status === 'approved');
   const totalRevenue = approvedSales.reduce((acc, item) => acc + (Number(item.amount) || 0), 0);
 
+  const cotocoProducts = healthItems.filter((item) => item.brand === 'CotocoPositivo');
+  const ct4Products = healthItems.filter((item) => item.brand === 'Control 4 Sistemas');
+
+  const renderProductCard = (item: CheckoutHealthItem, accentColor: string) => (
+    <div
+      key={item.id}
+      style={{
+        border: '1px solid var(--border-light)',
+        borderRadius: '10px',
+        padding: '13px 14px',
+        background: '#0d1322',
+        display: 'flex',
+        flexDirection: 'column',
+        gap: '8px',
+      }}
+    >
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+        <span style={{ fontSize: '0.72rem', fontWeight: 700, color: accentColor }}>
+          {item.productType} • {item.category}
+        </span>
+        {item.httpStatus === 0 ? (
+          <span style={{ fontSize: '0.72rem', color: 'var(--muted)' }}>Aguardando check</span>
+        ) : item.ok ? (
+          <span
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '4px',
+              fontSize: '0.72rem',
+              fontWeight: 700,
+              color: 'var(--success)',
+              whiteSpace: 'nowrap',
+            }}
+          >
+            <CheckCircle2 size={14} />
+            Online ({item.httpStatus}) • {item.latencyMs}ms
+          </span>
+        ) : (
+          <span
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '4px',
+              fontSize: '0.72rem',
+              fontWeight: 700,
+              color: 'var(--danger)',
+              whiteSpace: 'nowrap',
+            }}
+          >
+            <AlertTriangle size={14} />
+            {item.unavailable ? 'Produto Indisponível' : `Erro (${item.httpStatus})`}
+          </span>
+        )}
+      </div>
+
+      <div style={{ fontWeight: 700, fontSize: '0.92rem' }}>{item.name}</div>
+
+      <div style={{ fontSize: '0.75rem', color: 'var(--muted)' }}>
+        Entregável: <strong style={{ color: 'var(--text)' }}>{item.deliverableStatus}</strong>
+        {item.price ? ` • ${formatCurrency(item.price)}` : ''}
+      </div>
+
+      <div style={{ display: 'flex', gap: '14px', flexWrap: 'wrap', marginTop: '2px' }}>
+        <a
+          href={item.url}
+          target="_blank"
+          rel="noopener noreferrer"
+          style={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: '5px',
+            fontSize: '0.76rem',
+            color: '#93c5fd',
+            textDecoration: 'none',
+          }}
+        >
+          Checkout Hotmart
+          <ExternalLink size={12} />
+        </a>
+        <a
+          href={item.salesPageUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          style={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: '5px',
+            fontSize: '0.76rem',
+            color: 'var(--muted)',
+            textDecoration: 'none',
+          }}
+        >
+          Página de Vendas
+          <ExternalLink size={12} />
+        </a>
+      </div>
+    </div>
+  );
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
       {/* Top KPI Cards */}
@@ -330,7 +450,7 @@ export function SalesFunnelTab() {
         </div>
       </div>
 
-      {/* Saúde dos Links de Checkout */}
+      {/* Catálogo de Conteúdos Digitais + Saúde dos Links */}
       <section
         style={{
           background: 'var(--surface)',
@@ -346,7 +466,7 @@ export function SalesFunnelTab() {
             alignItems: 'center',
             flexWrap: 'wrap',
             gap: '12px',
-            marginBottom: '14px',
+            marginBottom: '16px',
           }}
         >
           <div>
@@ -359,13 +479,13 @@ export function SalesFunnelTab() {
                 gap: '8px',
               }}
             >
-              <Activity size={18} color="#3b82f6" />
-              Saúde dos Links de Checkout (Hotmart)
+              <Layers size={18} color="#3b82f6" />
+              Catálogo de Conteúdos Digitais &amp; Saúde dos Checkouts
             </h2>
             <p style={{ margin: '4px 0 0', fontSize: '0.8rem', color: 'var(--muted)' }}>
               {healthCheckedAt
-                ? `Última validação: ${formatDateTime(healthCheckedAt)}`
-                : 'Validação automática de disponibilidade e resposta HTTP'}
+                ? `Última validação ao vivo: ${formatDateTime(healthCheckedAt)}`
+                : 'Separação oficial por marca: Positividade (@cotocopositivo) vs. T.I. & IA (Control 4 Sistemas)'}
             </p>
           </div>
 
@@ -385,7 +505,7 @@ export function SalesFunnelTab() {
               onClick={() => void runHealthCheck()}
               disabled={healthLoading}
             >
-              <RefreshCw size={14} />
+              <Activity size={14} />
               {healthLoading ? 'Validando...' : 'Validar Links Agora'}
             </button>
           </div>
@@ -410,80 +530,55 @@ export function SalesFunnelTab() {
         <div
           style={{
             display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))',
-            gap: '12px',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(360px, 1fr))',
+            gap: '16px',
           }}
         >
-          {healthItems.map((item) => (
-            <div
-              key={item.id}
-              style={{
-                border: '1px solid var(--border-light)',
-                borderRadius: '10px',
-                padding: '12px 14px',
-                background: '#0d1322',
-                display: 'flex',
-                flexDirection: 'column',
-                gap: '8px',
-              }}
-            >
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <span style={{ fontSize: '0.72rem', fontWeight: 700, color: '#60a5fa' }}>
-                  {item.brand}
-                </span>
-                {item.httpStatus === 0 ? (
-                  <span style={{ fontSize: '0.72rem', color: 'var(--muted)' }}>Aguardando check</span>
-                ) : item.ok ? (
-                  <span
-                    style={{
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      gap: '4px',
-                      fontSize: '0.72rem',
-                      fontWeight: 700,
-                      color: 'var(--success)',
-                    }}
-                  >
-                    <CheckCircle2 size={14} />
-                    Online ({item.httpStatus}) • {item.latencyMs}ms
-                  </span>
-                ) : (
-                  <span
-                    style={{
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      gap: '4px',
-                      fontSize: '0.72rem',
-                      fontWeight: 700,
-                      color: 'var(--danger)',
-                    }}
-                  >
-                    <AlertTriangle size={14} />
-                    {item.unavailable ? 'Produto Indisponível' : `Erro (${item.httpStatus})`}
-                  </span>
-                )}
-              </div>
-
-              <div style={{ fontWeight: 600, fontSize: '0.9rem' }}>{item.name}</div>
-
-              <a
-                href={item.url}
-                target="_blank"
-                rel="noopener noreferrer"
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '5px',
-                  fontSize: '0.76rem',
-                  color: '#93c5fd',
-                  textDecoration: 'none',
-                }}
-              >
-                Testar checkout ao vivo
-                <ExternalLink size={12} />
-              </a>
+          {/* Bloco CotocoPositivo */}
+          <div
+            style={{
+              border: '1px solid #10b98133',
+              borderRadius: '10px',
+              padding: '14px',
+              background: '#0b141a',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '10px',
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <strong style={{ fontSize: '0.9rem', color: '#34d399' }}>
+                🌿 @cotocopositivo — Positividade &amp; Clareza Mental
+              </strong>
+              <span style={{ fontSize: '0.72rem', color: 'var(--muted)' }}>
+                {cotocoProducts.length} produtos
+              </span>
             </div>
-          ))}
+            {cotocoProducts.map((item) => renderProductCard(item, '#34d399'))}
+          </div>
+
+          {/* Bloco Control 4 Sistemas */}
+          <div
+            style={{
+              border: '1px solid #3b82f633',
+              borderRadius: '10px',
+              padding: '14px',
+              background: '#0b1120',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '10px',
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <strong style={{ fontSize: '0.9rem', color: '#60a5fa' }}>
+                ⚡ Control 4 Sistemas — T.I., IA &amp; Automação
+              </strong>
+              <span style={{ fontSize: '0.72rem', color: 'var(--muted)' }}>
+                {ct4Products.length} conteúdos digitais
+              </span>
+            </div>
+            {ct4Products.map((item) => renderProductCard(item, '#60a5fa'))}
+          </div>
         </div>
       </section>
 

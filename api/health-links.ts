@@ -1,8 +1,12 @@
-interface CheckoutTarget {
+export interface CheckoutTarget {
   id: string;
-  brand: string;
+  brand: 'CotocoPositivo' | 'Control 4 Sistemas';
+  category: string;
+  productType: string;
   name: string;
   url: string;
+  salesPageUrl: string;
+  deliverableStatus: string;
   price: number | null;
 }
 
@@ -10,29 +14,45 @@ const CHECKOUT_TARGETS: CheckoutTarget[] = [
   {
     id: 'desafio-30-dias',
     brand: 'CotocoPositivo',
+    category: 'Clareza Mental & Rotina',
+    productType: 'eBook + Planner A4',
     name: 'Desafio 30 Dias de Clareza Mental',
     url: 'https://pay.hotmart.com/L108783003K?off=tjxbvq00',
+    salesPageUrl: 'https://cotocopositivo.vercel.app/desafio-30-dias',
+    deliverableStatus: 'PDF local validado (7 págs)',
     price: 19.9,
   },
   {
     id: 'bem-estar-3-etapas',
     brand: 'CotocoPositivo',
+    category: 'Positividade & Rotina',
+    productType: 'eBook',
     name: 'Técnicas Simples de Bem-Estar em 3 Etapas',
     url: 'https://pay.hotmart.com/Y105534592Y',
+    salesPageUrl: 'https://go.hotmart.com/Y105534592Y?dp=1',
+    deliverableStatus: 'Publicado na Hotmart',
     price: null,
   },
   {
     id: 'multi-agentes-ia',
-    brand: 'CotocoPositivo',
+    brand: 'Control 4 Sistemas',
+    category: 'IA & Automação (T.I.)',
+    productType: 'eBook Técnico',
     name: 'Criando Meu Primeiro Multi-Agentes de IA',
     url: 'https://pay.hotmart.com/N105811785J',
+    salesPageUrl: 'https://control4sistemas.com.br/conteudos',
+    deliverableStatus: 'Publicado na Hotmart',
     price: null,
   },
   {
-    id: 'vitrine-express',
+    id: 'robo-carrosseis-ia',
     brand: 'Control 4 Sistemas',
-    name: 'Vitrine Express (Contratação 100% Online)',
+    category: 'IA & Automação (T.I.)',
+    productType: 'Código Fonte + Guia',
+    name: 'Do Zero ao Piloto Automático: Robô de Carrosséis com IA',
     url: 'https://pay.hotmart.com/W108591562M',
+    salesPageUrl: 'https://control4sistemas.com.br/conteudos',
+    deliverableStatus: 'Publicado na Hotmart',
     price: null,
   },
 ];
