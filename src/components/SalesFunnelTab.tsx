@@ -89,7 +89,7 @@ const DEFAULT_CHECKOUTS: CheckoutHealthItem[] = [
   },
 ];
 
-const HEALTH_ENDPOINT = 'https://control4sistemas.com.br/api/health-links';
+const HEALTH_ENDPOINT = '/api/health-links';
 const WEBHOOK_ENDPOINT = 'https://control4sistemas.com.br/api/webhook-ativacao';
 
 const SALES_SQL_SNIPPET = `create table if not exists public.sales_events (
@@ -160,7 +160,7 @@ export function SalesFunnelTab() {
     } catch (err) {
       setHealthError(
         err instanceof Error
-          ? `Health endpoint indisponível (${err.message}). Faça deploy do ct4 para ativar /api/health-links.`
+          ? `Health endpoint indisponível (${err.message}). Aguarde o deploy da Vercel ou execute em produção.`
           : 'Não foi possível validar os links.'
       );
     } finally {
