@@ -124,7 +124,7 @@ const DEFAULT_CHECKOUTS: CheckoutHealthItem[] = [
 ];
 
 const HEALTH_ENDPOINT = '/api/health-links';
-const WEBHOOK_ENDPOINT = 'https://control4sistemas.com.br/api/webhook-ativacao';
+const WEBHOOK_ENDPOINT = 'https://www.control4sistemas.com.br/api/webhook-ativacao';
 
 const SALES_SQL_SNIPPET = `create table if not exists public.sales_events (
   id uuid primary key default gen_random_uuid(),
