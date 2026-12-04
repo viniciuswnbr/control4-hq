@@ -12,6 +12,7 @@ import {
   Flame,
   Loader2,
   MapPin,
+  MessageCircle,
   Plus,
   RefreshCw,
   Search,
@@ -984,6 +985,34 @@ export function RadarOfertas() {
     }
   };
 
+  const buildWhatsAppShareUrl = (item: RadarProduto): string => {
+    const nome = getProdutoNome(item);
+    const comp = getComparisonSummary(item);
+    const lines: string[] = [`🛒 *${nome}*`];
+
+    if (comp.cheapestStore && comp.cheapestPrice !== null) {
+      lines.push(`🏆 Menor preço: *${formatBRL(comp.cheapestPrice)}* no *${comp.cheapestStore}*`);
+    }
+
+    const storePrices = SUPERMARKETS_ORDER
+      .map((store) => {
+        const entry = comp.entries[store];
+        if (!entry || typeof entry.price !== 'number' || entry.price <= 0) return null;
+        return `• ${store}: ${formatBRL(entry.price)}`;
+      })
+      .filter((line): line is string => line !== null);
+
+    if (storePrices.length > 0) {
+      lines.push('', ...storePrices);
+    }
+
+    if (comp.cheapestLink) {
+      lines.push('', `🔗 ${comp.cheapestLink}`);
+    }
+
+    return `https://wa.me/?text=${encodeURIComponent(lines.join('\n'))}`;
+  };
+
   const renderFavoriteCard = (item: RadarProduto) => {
     const nome = getProdutoNome(item);
     const comp = getComparisonSummary(item);
@@ -1015,17 +1044,31 @@ export function RadarOfertas() {
             )}
           </div>
 
-          <button
-            type="button"
-            className={`radar-star-btn ${isFav ? 'is-fav' : ''}`}
-            disabled={togglingFavId === item.id}
-            onClick={() => void handleToggleFavorite(item)}
-            title={isFav ? 'Remover dos Favoritos' : 'Adicionar aos Favoritos'}
-            aria-label={isFav ? `Remover ${nome} dos favoritos` : `Favoritar ${nome}`}
-          >
-            <Star size={17} fill={isFav ? '#f59e0b' : 'none'} />
-            <span>{isFav ? 'Favoritado' : 'Favoritar'}</span>
-          </button>
+          <div className="radar-fav-header-actions">
+            <a
+              href={buildWhatsAppShareUrl(item)}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="radar-whatsapp-btn"
+              title={`Compartilhar ${nome} no WhatsApp`}
+              aria-label={`Compartilhar ${nome} no WhatsApp`}
+            >
+              <MessageCircle size={16} />
+              <span>WhatsApp</span>
+            </a>
+
+            <button
+              type="button"
+              className={`radar-star-btn ${isFav ? 'is-fav' : ''}`}
+              disabled={togglingFavId === item.id}
+              onClick={() => void handleToggleFavorite(item)}
+              title={isFav ? 'Remover dos Favoritos' : 'Adicionar aos Favoritos'}
+              aria-label={isFav ? `Remover ${nome} dos favoritos` : `Favoritar ${nome}`}
+            >
+              <Star size={17} fill={isFav ? '#f59e0b' : 'none'} />
+              <span>{isFav ? 'Favoritado' : 'Favoritar'}</span>
+            </button>
+          </div>
         </div>
 
         {/* Destaque de Menor Preço entre os 3 Mercados + Menor Histórico */}
@@ -1289,8 +1332,18 @@ export function RadarOfertas() {
           )}
         </div>
 
-        {/* Ação Rápida: Estrela Favorito */}
+        {/* Ações Rápidas: WhatsApp & Estrela Favorito */}
         <div className="radar-cell radar-cell-actions">
+          <a
+            href={buildWhatsAppShareUrl(item)}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="radar-whatsapp-btn is-compact"
+            title={`Compartilhar ${nome} no WhatsApp`}
+            aria-label={`Compartilhar ${nome} no WhatsApp`}
+          >
+            <MessageCircle size={16} />
+          </a>
           <button
             type="button"
             className={`radar-star-btn ${isFav ? 'is-fav' : ''}`}
