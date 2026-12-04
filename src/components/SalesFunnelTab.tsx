@@ -108,6 +108,19 @@ const DEFAULT_CHECKOUTS: CheckoutHealthItem[] = [
     ok: true,
     httpStatus: 0,
   },
+  {
+    id: 'vitrine-express',
+    brand: 'Control 4 Sistemas',
+    category: 'SaaS • Contratação 100% Online',
+    productType: 'Setup + Ativação',
+    name: 'Vitrine Express (Setup R$ 397)',
+    url: 'https://pay.hotmart.com/T108789332B',
+    salesPageUrl: 'https://control4sistemas.com.br/ativar',
+    deliverableStatus: 'PDF local validado (2 págs)',
+    price: 397.0,
+    ok: true,
+    httpStatus: 0,
+  },
 ];
 
 const HEALTH_ENDPOINT = '/api/health-links';
