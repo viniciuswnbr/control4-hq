@@ -1,14 +1,18 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
+  Award,
   Check,
   CheckCircle2,
   Copy,
   ExternalLink,
+  Filter,
   Layers,
+  Lightbulb,
   RefreshCw,
   ShoppingBag,
+  ThumbsUp,
   TrendingUp,
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
@@ -30,6 +34,10 @@ interface CheckoutHealthItem {
   error?: string;
 }
 
+type ProductCode = 'vitrine-express' | 'crm-estamparia' | 'controle-revendas';
+type ProductFilter = 'all' | ProductCode;
+type FeatureStatus = 'aberto' | 'em_construcao' | 'entregue';
+
 interface PendingStoreRow {
   id: string;
   slug: string;
@@ -37,6 +45,8 @@ interface PendingStoreRow {
   niche: string | null;
   status: string;
   checkout_provider: string | null;
+  product_code?: string | null;
+  ref_code?: string | null;
   created_at: string;
   provisioned_at: string | null;
 }
@@ -52,8 +62,61 @@ interface SalesEventRow {
   currency: string | null;
   buyer_email: string | null;
   store_slug: string | null;
+  raw_payload?: Record<string, unknown> | null;
   created_at: string;
 }
+
+interface FeatureRequestRow {
+  id: string;
+  store_slug: string;
+  title: string;
+  description: string | null;
+  category: string | null;
+  votes: number;
+  status: string;
+  created_at: string;
+}
+
+interface ReferralSummaryRow {
+  refCode: string;
+  preRegistrations: number;
+  approvedSales: number;
+  commissionTotal: number;
+  latestAt: string | null;
+}
+
+const PRODUCT_META: Record<
+  ProductCode,
+  { code: ProductCode; label: string; shortLabel: string; price: number; accent: string; isLabs: boolean }
+> = {
+  'vitrine-express': {
+    code: 'vitrine-express',
+    label: 'Vitrine Express',
+    shortLabel: 'Vitrine Express',
+    price: 397,
+    accent: '#34d399',
+    isLabs: false,
+  },
+  'crm-estamparia': {
+    code: 'crm-estamparia',
+    label: 'CRM & Produção Estamparia',
+    shortLabel: 'CRM Estamparia',
+    price: 247,
+    accent: '#fbbf24',
+    isLabs: true,
+  },
+  'controle-revendas': {
+    code: 'controle-revendas',
+    label: 'Controle de Revendas',
+    shortLabel: 'Controle Revendas',
+    price: 197,
+    accent: '#fbbf24',
+    isLabs: true,
+  },
+};
+
+const PRODUCT_CODES: ProductCode[] = ['vitrine-express', 'crm-estamparia', 'controle-revendas'];
+const REFERRAL_COMMISSION_BRL = 80;
 
 const DEFAULT_CHECKOUTS: CheckoutHealthItem[] = [
   {
@@ -146,6 +209,12 @@ drop policy if exists "Allow anon read sales_events" on public.sales_events;
 create policy "Allow anon read sales_events"
   on public.sales_events for select to anon, authenticated using (true);`;
 
+const FEATURE_UPDATE_SQL_SNIPPET = `alter table if exists public.ct4_pending_stores
+  add column if not exists ref_code text;
+drop policy if exists "Allow anon update ct4_feature_requests" on public.ct4_feature_requests;
+create policy "Allow anon update ct4_feature_requests"
+  on public.ct4_feature_requests for update to anon, authenticated using (true) with check (true);`;
+
 function formatCurrency(value: number): string {
   return value.toLocaleString('pt-BR', {
     style: 'currency',
@@ -163,6 +232,82 @@ function formatDateTime(iso: string | null): string {
   });
 }
 
+function normalizeProductCode(raw: string | null | undefined): ProductCode {
+  const clean = String(raw || '').trim().toLowerCase();
+  if (clean === 'crm-estamparia' || clean.includes('estamparia')) return 'crm-estamparia';
+  if (clean === 'controle-revendas' || clean.includes('revenda') || clean.includes('consignado')) {
+    return 'controle-revendas';
+  }
+  return 'vitrine-express';
+}
+
+function extractReferralFromPayload(rawPayload: Record<string, unknown> | null | undefined): string {
+  if (!rawPayload || typeof rawPayload !== 'object') return '';
+  const p = rawPayload as Record<string, unknown>;
+  const tp = (p.TrackingParameters || p.tracking_parameters || {}) as Record<string, unknown>;
+  const dataObj = (p.data || {}) as Record<string, unknown>;
+  const purchaseObj = (dataObj.purchase || {}) as Record<string, unknown>;
+  const originObj = (purchaseObj.origin || {}) as Record<string, unknown>;
+  const rawSck = String(p.sck || tp.sck || originObj.sck || '')
+    .trim()
+    .toLowerCase();
+  if (rawSck.startsWith('ref_')) return rawSck.slice(4);
+  const directRef = String(p.ref_code || p.ref || '').trim().toLowerCase();
+  return directRef;
+}
+
+function normalizeFeatureStatus(raw: string | null | undefined): FeatureStatus {
+  const clean = String(raw || '').trim().toLowerCase();
+  if (clean === 'entregue' || clean === 'done' || clean === 'delivered' || clean === 'shipped') {
+    return 'entregue';
+  }
+  if (
+    clean === 'em_construcao' ||
+    clean === 'in_progress' ||
+    clean === 'planned' ||
+    clean === 'building'
+  ) {
+    return 'em_construcao';
+  }
+  return 'aberto';
+}
+
+function getNextFeatureStatus(current: FeatureStatus): FeatureStatus {
+  if (current === 'aberto') return 'em_construcao';
+  if (current === 'em_construcao') return 'entregue';
+  return 'aberto';
+}
+
+function getFeatureStatusMeta(status: FeatureStatus): {
+  label: string;
+  nextLabel: string;
+  color: string;
+  bg: string;
+} {
+  if (status === 'em_construcao') {
+    return {
+      label: 'Em Construção',
+      nextLabel: 'Marcar Entregue',
+      color: '#fbbf24',
+      bg: '#f59e0b22',
+    };
+  }
+  if (status === 'entregue') {
+    return {
+      label: 'Entregue',
+      nextLabel: 'Reabrir',
+      color: '#34d399',
+      bg: '#10b98122',
+    };
+  }
+  return {
+    label: 'Aberto',
+    nextLabel: 'Mover p/ Construção',
+    color: '#93c5fd',
+    bg: '#3b82f622',
+  };
+}
+
 export function SalesFunnelTab() {
   const [healthItems, setHealthItems] = useState<CheckoutHealthItem[]>(DEFAULT_CHECKOUTS);
   const [healthCheckedAt, setHealthCheckedAt] = useState<string | null>(null);
@@ -171,9 +316,14 @@ export function SalesFunnelTab() {
 
   const [pendingStores, setPendingStores] = useState<PendingStoreRow[]>([]);
   const [salesEvents, setSalesEvents] = useState<SalesEventRow[]>([]);
+  const [featureRequests, setFeatureRequests] = useState<FeatureRequestRow[]>([]);
   const [salesTableMissing, setSalesTableMissing] = useState(false);
+  const [featureTableMissing, setFeatureTableMissing] = useState(false);
+  const [featureUpdateError, setFeatureUpdateError] = useState<string | null>(null);
+  const [updatingFeatureId, setUpdatingFeatureId] = useState<string | null>(null);
+  const [productFilter, setProductFilter] = useState<ProductFilter>('all');
   const [loadingData, setLoadingData] = useState(true);
-  const [copiedKey, setCopiedKey] = useState<'sql' | 'webhook' | null>(null);
+  const [copiedKey, setCopiedKey] = useState<'sql' | 'webhook' | 'feature_sql' | null>(null);
 
   const runHealthCheck = useCallback(async () => {
     setHealthLoading(true);
@@ -204,17 +354,42 @@ export function SalesFunnelTab() {
 
   const loadFunnelData = useCallback(async () => {
     setLoadingData(true);
-    const [storesRes, salesRes] = await Promise.all([
-      supabase
+
+    const fetchPendingStores = async () => {
+      const fullRes = await supabase
+        .from('ct4_pending_stores')
+        .select('id,slug,brand_name,niche,status,checkout_provider,product_code,ref_code,created_at,provisioned_at')
+        .order('created_at', { ascending: false })
+        .limit(100);
+      if (!fullRes.error) return fullRes;
+
+      const withProductRes = await supabase
+        .from('ct4_pending_stores')
+        .select('id,slug,brand_name,niche,status,checkout_provider,product_code,created_at,provisioned_at')
+        .order('created_at', { ascending: false })
+        .limit(100);
+      if (!withProductRes.error) return withProductRes;
+
+      return supabase
         .from('ct4_pending_stores')
         .select('id,slug,brand_name,niche,status,checkout_provider,created_at,provisioned_at')
         .order('created_at', { ascending: false })
-        .limit(30),
+        .limit(100);
+    };
+
+    const [storesRes, salesRes, featuresRes] = await Promise.all([
+      fetchPendingStores(),
       supabase
         .from('sales_events')
         .select(
-          'id,provider,event_name,status,product_id,product_name,amount,currency,buyer_email,store_slug,created_at'
+          'id,provider,event_name,status,product_id,product_name,amount,currency,buyer_email,store_slug,raw_payload,created_at'
         )
+        .order('created_at', { ascending: false })
+        .limit(100),
+      supabase
+        .from('ct4_feature_requests')
+        .select('id,store_slug,title,description,category,votes,status,created_at')
+        .order('votes', { ascending: false })
         .order('created_at', { ascending: false })
         .limit(50),
     ]);
@@ -230,6 +405,14 @@ export function SalesFunnelTab() {
       setSalesTableMissing(false);
       setSalesEvents((salesRes.data || []) as SalesEventRow[]);
     }
+
+    if (featuresRes.error) {
+      setFeatureTableMissing(true);
+      setFeatureRequests([]);
+    } else {
+      setFeatureTableMissing(false);
+      setFeatureRequests((featuresRes.data || []) as FeatureRequestRow[]);
+    }
     setLoadingData(false);
   }, []);
 
@@ -238,7 +421,7 @@ export function SalesFunnelTab() {
     void runHealthCheck();
   }, [loadFunnelData, runHealthCheck]);
 
-  const handleCopy = async (key: 'sql' | 'webhook', text: string) => {
+  const handleCopy = async (key: 'sql' | 'webhook' | 'feature_sql', text: string) => {
     try {
       await navigator.clipboard.writeText(text);
       setCopiedKey(key);
@@ -248,13 +431,168 @@ export function SalesFunnelTab() {
     }
   };
 
-  const totalStores = pendingStores.length;
-  const provisionedStores = pendingStores.filter((s) => s.status === 'provisioned').length;
-  const awaitingPayment = pendingStores.filter((s) => s.status === 'pending_payment').length;
+  const handleAdvanceFeatureStatus = async (item: FeatureRequestRow) => {
+    const current = normalizeFeatureStatus(item.status);
+    const nextStatus = getNextFeatureStatus(current);
+    setUpdatingFeatureId(item.id);
+    setFeatureUpdateError(null);
+
+    const { data, error } = await supabase
+      .from('ct4_feature_requests')
+      .update({ status: nextStatus })
+      .eq('id', item.id)
+      .select('id,status');
+
+    if (error || !data || data.length === 0) {
+      setFeatureUpdateError(
+        error
+          ? `Não foi possível atualizar status (${error.message}). Verifique a policy UPDATE de ct4_feature_requests.`
+          : 'Atualização bloqueada por RLS em ct4_feature_requests. Execute o SQL abaixo no Supabase.'
+      );
+    } else {
+      setFeatureRequests((prev) =>
+        prev.map((row) => (row.id === item.id ? { ...row, status: nextStatus } : row))
+      );
+    }
+    setUpdatingFeatureId(null);
+  };
+
+  const storeProductBySlug = useMemo(() => {
+    const map = new Map<string, ProductCode>();
+    for (const store of pendingStores) {
+      if (store.slug) {
+        map.set(store.slug.toLowerCase(), normalizeProductCode(store.product_code));
+      }
+    }
+    return map;
+  }, [pendingStores]);
+
+  const storeRefBySlug = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const store of pendingStores) {
+      if (store.slug && store.ref_code) {
+        map.set(store.slug.toLowerCase(), store.ref_code.trim().toLowerCase());
+      }
+    }
+    return map;
+  }, [pendingStores]);
+
+  const resolveSaleProductCode = useCallback(
+    (ev: SalesEventRow): ProductCode => {
+      if (ev.store_slug) {
+        const fromStore = storeProductBySlug.get(ev.store_slug.toLowerCase());
+        if (fromStore) return fromStore;
+      }
+      const haystack = `${ev.product_id || ''} ${ev.product_name || ''}`.toLowerCase();
+      if (haystack.includes('estamparia') || haystack.includes('crm-estamparia')) {
+        return 'crm-estamparia';
+      }
+      if (haystack.includes('revenda') || haystack.includes('consignado')) {
+        return 'controle-revendas';
+      }
+      return 'vitrine-express';
+    },
+    [storeProductBySlug]
+  );
+
+  const productBreakdown = useMemo(() => {
+    const summary: Record<
+      ProductCode,
+      { leads: number; provisioned: number; approvedSales: number; revenue: number }
+    > = {
+      'vitrine-express': { leads: 0, provisioned: 0, approvedSales: 0, revenue: 0 },
+      'crm-estamparia': { leads: 0, provisioned: 0, approvedSales: 0, revenue: 0 },
+      'controle-revendas': { leads: 0, provisioned: 0, approvedSales: 0, revenue: 0 },
+    };
+
+    for (const store of pendingStores) {
+      const code = normalizeProductCode(store.product_code);
+      summary[code].leads += 1;
+      if (store.status === 'provisioned') {
+        summary[code].provisioned += 1;
+      }
+    }
+
+    for (const ev of salesEvents) {
+      if (ev.status !== 'approved') continue;
+      const code = resolveSaleProductCode(ev);
+      summary[code].approvedSales += 1;
+      summary[code].revenue += Number(ev.amount) || 0;
+    }
+
+    return summary;
+  }, [pendingStores, salesEvents, resolveSaleProductCode]);
+
+  const filteredStores = useMemo(() => {
+    if (productFilter === 'all') return pendingStores;
+    return pendingStores.filter((s) => normalizeProductCode(s.product_code) === productFilter);
+  }, [pendingStores, productFilter]);
+
+  const filteredSales = useMemo(() => {
+    if (productFilter === 'all') return salesEvents;
+    return salesEvents.filter((ev) => resolveSaleProductCode(ev) === productFilter);
+  }, [salesEvents, productFilter, resolveSaleProductCode]);
+
+  const referralRanking = useMemo<ReferralSummaryRow[]>(() => {
+    const map = new Map<string, ReferralSummaryRow>();
+
+    const ensureEntry = (code: string): ReferralSummaryRow => {
+      const clean = code.trim().toLowerCase();
+      const existing = map.get(clean);
+      if (existing) return existing;
+      const created: ReferralSummaryRow = {
+        refCode: clean,
+        preRegistrations: 0,
+        approvedSales: 0,
+        commissionTotal: 0,
+        latestAt: null,
+      };
+      map.set(clean, created);
+      return created;
+    };
+
+    for (const store of pendingStores) {
+      const ref = (store.ref_code || '').trim().toLowerCase();
+      if (!ref) continue;
+      const row = ensureEntry(ref);
+      row.preRegistrations += 1;
+      if (!row.latestAt || store.created_at > row.latestAt) {
+        row.latestAt = store.created_at;
+      }
+    }
+
+    for (const ev of salesEvents) {
+      const fromPayload = extractReferralFromPayload(ev.raw_payload);
+      const fromStore = ev.store_slug ? storeRefBySlug.get(ev.store_slug.toLowerCase()) || '' : '';
+      const ref = fromPayload || fromStore;
+      if (!ref) continue;
+      const row = ensureEntry(ref);
+      if (ev.status === 'approved') {
+        row.approvedSales += 1;
+        row.commissionTotal += REFERRAL_COMMISSION_BRL;
+      }
+      if (!row.latestAt || ev.created_at > row.latestAt) {
+        row.latestAt = ev.created_at;
+      }
+    }
+
+    return Array.from(map.values()).sort(
+      (a, b) =>
+        b.approvedSales - a.approvedSales ||
+        b.preRegistrations - a.preRegistrations ||
+        a.refCode.localeCompare(b.refCode)
+    );
+  }, [pendingStores, salesEvents, storeRefBySlug]);
+
+  const totalStores = filteredStores.length;
+  const provisionedStores = filteredStores.filter((s) => s.status === 'provisioned').length;
+  const awaitingPayment = filteredStores.filter(
+    (s) => s.status === 'pending_payment' || s.status === 'founder_prereserve'
+  ).length;
   const conversionRate =
     totalStores > 0 ? Math.round((provisionedStores / totalStores) * 100) : 0;
 
-  const approvedSales = salesEvents.filter((e) => e.status === 'approved');
+  const approvedSales = filteredSales.filter((e) => e.status === 'approved');
   const totalRevenue = approvedSales.reduce((acc, item) => acc + (Number(item.amount) || 0), 0);
 
   const cotocoProducts = healthItems.filter((item) => item.brand === 'CotocoPositivo');
@@ -634,6 +972,130 @@ export function SalesFunnelTab() {
         </section>
       )}
 
+      {/* Filtro & Quebra por Produto (product_code) */}
+      <section
+        style={{
+          background: 'var(--surface)',
+          border: '1px solid var(--border)',
+          borderRadius: '12px',
+          padding: '18px 20px',
+        }}
+      >
+        <div
+          style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            flexWrap: 'wrap',
+            gap: '12px',
+            marginBottom: '14px',
+          }}
+        >
+          <div>
+            <h3
+              style={{
+                margin: 0,
+                fontSize: '0.98rem',
+                display: 'flex',
+                alignItems: 'center',
+                gap: '8px',
+              }}
+            >
+              <Filter size={16} color="#fbbf24" />
+              Quebra por Produto &amp; Labs (<code>product_code</code>)
+            </h3>
+            <p style={{ margin: '4px 0 0', fontSize: '0.78rem', color: 'var(--muted)' }}>
+              Filtre leads e vendas por produto do ecossistema Control 4
+            </p>
+          </div>
+
+          <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              className={productFilter === 'all' ? 'btn' : 'btn btn-ghost'}
+              style={{ fontSize: '0.76rem', padding: '6px 10px' }}
+              onClick={() => setProductFilter('all')}
+            >
+              Todos ({pendingStores.length})
+            </button>
+            {PRODUCT_CODES.map((code) => {
+              const meta = PRODUCT_META[code];
+              const count = productBreakdown[code].leads;
+              const active = productFilter === code;
+              return (
+                <button
+                  key={code}
+                  type="button"
+                  className={active ? 'btn' : 'btn btn-ghost'}
+                  style={{ fontSize: '0.76rem', padding: '6px 10px' }}
+                  onClick={() => setProductFilter(code)}
+                >
+                  {meta.isLabs ? '🧪 ' : ''}
+                  {meta.shortLabel} ({count})
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <div
+          style={{
+            display: 'grid',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))',
+            gap: '12px',
+          }}
+        >
+          {PRODUCT_CODES.map((code) => {
+            const meta = PRODUCT_META[code];
+            const stats = productBreakdown[code];
+            const isSelected = productFilter === code;
+            return (
+              <div
+                key={code}
+                onClick={() => setProductFilter(isSelected ? 'all' : code)}
+                role="button"
+                tabIndex={0}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    setProductFilter(isSelected ? 'all' : code);
+                  }
+                }}
+                style={{
+                  cursor: 'pointer',
+                  border: isSelected ? `1px solid ${meta.accent}` : '1px solid var(--border-light)',
+                  borderRadius: '10px',
+                  padding: '12px 14px',
+                  background: isSelected ? '#111c33' : '#0d1322',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '6px',
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+                  <span style={{ fontSize: '0.72rem', fontWeight: 700, color: meta.accent }}>
+                    {meta.isLabs ? 'Labs • Acesso Fundador' : 'Consolidado'} • {formatCurrency(meta.price)}
+                  </span>
+                  <code style={{ fontSize: '0.68rem', color: 'var(--muted)' }}>{code}</code>
+                </div>
+                <div style={{ fontWeight: 700, fontSize: '0.9rem' }}>{meta.label}</div>
+                <div style={{ display: 'flex', gap: '12px', fontSize: '0.76rem', color: 'var(--muted)', flexWrap: 'wrap' }}>
+                  <span>
+                    Leads: <strong style={{ color: 'var(--text)' }}>{stats.leads}</strong>
+                  </span>
+                  <span>
+                    Ativas: <strong style={{ color: 'var(--success)' }}>{stats.provisioned}</strong>
+                  </span>
+                  <span>
+                    Vendas: <strong style={{ color: 'var(--text)' }}>{stats.approvedSales}</strong> ({formatCurrency(stats.revenue)})
+                  </span>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </section>
+
       {/* Two columns: Control 4 Funnel + Recent Sales */}
       <div
         style={{
@@ -662,49 +1124,92 @@ export function SalesFunnelTab() {
           >
             <TrendingUp size={17} color="#10b981" />
             Funil Contratação 100% Online (Control 4)
+            {productFilter !== 'all' && (
+              <span style={{ fontSize: '0.72rem', color: '#fbbf24', fontWeight: 600 }}>
+                • {PRODUCT_META[productFilter].shortLabel}
+              </span>
+            )}
           </h3>
 
-          {pendingStores.length === 0 ? (
+          {filteredStores.length === 0 ? (
             <p style={{ fontSize: '0.84rem', color: 'var(--muted)', margin: 0 }}>
-              Nenhum pré-cadastro encontrado em <code>ct4_pending_stores</code>.
+              Nenhum pré-cadastro encontrado para este filtro em <code>ct4_pending_stores</code>.
             </p>
           ) : (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-              {pendingStores.slice(0, 10).map((store) => (
-                <div
-                  key={store.id}
-                  style={{
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    alignItems: 'center',
-                    padding: '9px 12px',
-                    borderRadius: '8px',
-                    background: '#0d1322',
-                    border: '1px solid var(--border)',
-                    fontSize: '0.82rem',
-                  }}
-                >
-                  <div>
-                    <div style={{ fontWeight: 600 }}>{store.brand_name}</div>
-                    <div style={{ fontSize: '0.74rem', color: 'var(--muted)' }}>
-                      /{store.slug} • {store.niche || 'geral'} • {formatDateTime(store.created_at)}
-                    </div>
-                  </div>
-                  <span
+              {filteredStores.slice(0, 12).map((store) => {
+                const pCode = normalizeProductCode(store.product_code);
+                const pMeta = PRODUCT_META[pCode];
+                return (
+                  <div
+                    key={store.id}
                     style={{
-                      fontSize: '0.72rem',
-                      fontWeight: 700,
-                      padding: '3px 8px',
-                      borderRadius: '999px',
-                      background:
-                        store.status === 'provisioned' ? '#10b98122' : '#f59e0b22',
-                      color: store.status === 'provisioned' ? 'var(--success)' : 'var(--warning)',
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      gap: '10px',
+                      padding: '9px 12px',
+                      borderRadius: '8px',
+                      background: '#0d1322',
+                      border: '1px solid var(--border)',
+                      fontSize: '0.82rem',
                     }}
                   >
-                    {store.status === 'provisioned' ? 'Ativa' : 'Aguardando'}
-                  </span>
-                </div>
-              ))}
+                    <div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                        <span style={{ fontWeight: 600 }}>{store.brand_name}</span>
+                        <span
+                          style={{
+                            fontSize: '0.68rem',
+                            fontWeight: 700,
+                            padding: '2px 6px',
+                            borderRadius: '6px',
+                            background: pMeta.isLabs ? '#f59e0b1a' : '#10b9811a',
+                            color: pMeta.accent,
+                          }}
+                        >
+                          {pCode}
+                        </span>
+                        {store.ref_code && (
+                          <span
+                            style={{
+                              fontSize: '0.68rem',
+                              fontWeight: 600,
+                              padding: '2px 6px',
+                              borderRadius: '6px',
+                              background: '#3b82f622',
+                              color: '#93c5fd',
+                            }}
+                          >
+                            ref: {store.ref_code}
+                          </span>
+                        )}
+                      </div>
+                      <div style={{ fontSize: '0.74rem', color: 'var(--muted)', marginTop: '2px' }}>
+                        /{store.slug} • {store.niche || 'geral'} • {formatDateTime(store.created_at)}
+                      </div>
+                    </div>
+                    <span
+                      style={{
+                        fontSize: '0.72rem',
+                        fontWeight: 700,
+                        padding: '3px 8px',
+                        borderRadius: '999px',
+                        whiteSpace: 'nowrap',
+                        background:
+                          store.status === 'provisioned' ? '#10b98122' : '#f59e0b22',
+                        color: store.status === 'provisioned' ? 'var(--success)' : 'var(--warning)',
+                      }}
+                    >
+                      {store.status === 'provisioned'
+                        ? 'Ativa'
+                        : store.status === 'founder_prereserve'
+                          ? 'Fundador'
+                          : 'Aguardando'}
+                    </span>
+                  </div>
+                );
+              })}
             </div>
           )}
         </section>
@@ -729,22 +1234,137 @@ export function SalesFunnelTab() {
           >
             <ShoppingBag size={17} color="#f59e0b" />
             Eventos de Venda Recentes (Hotmart)
+            {productFilter !== 'all' && (
+              <span style={{ fontSize: '0.72rem', color: '#fbbf24', fontWeight: 600 }}>
+                • {PRODUCT_META[productFilter].shortLabel}
+              </span>
+            )}
           </h3>
 
-          {salesEvents.length === 0 ? (
+          {filteredSales.length === 0 ? (
             <p style={{ fontSize: '0.84rem', color: 'var(--muted)', margin: 0 }}>
-              Nenhum evento registrado ainda. Envie um webhook de teste pela Hotmart para validar
-              em tempo real.
+              Nenhum evento registrado ainda para este filtro. Envie um webhook de teste pela Hotmart para
+              validar em tempo real.
             </p>
           ) : (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-              {salesEvents.slice(0, 10).map((ev) => (
+              {filteredSales.slice(0, 12).map((ev) => {
+                const evProduct = resolveSaleProductCode(ev);
+                const evRef =
+                  extractReferralFromPayload(ev.raw_payload) ||
+                  (ev.store_slug ? storeRefBySlug.get(ev.store_slug.toLowerCase()) || '' : '');
+                return (
+                  <div
+                    key={ev.id}
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      gap: '10px',
+                      padding: '9px 12px',
+                      borderRadius: '8px',
+                      background: '#0d1322',
+                      border: '1px solid var(--border)',
+                      fontSize: '0.82rem',
+                    }}
+                  >
+                    <div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                        <span style={{ fontWeight: 600 }}>
+                          {ev.product_name || ev.product_id || ev.event_name}
+                        </span>
+                        <code style={{ fontSize: '0.68rem', color: 'var(--muted)' }}>{evProduct}</code>
+                        {evRef && (
+                          <span
+                            style={{
+                              fontSize: '0.68rem',
+                              fontWeight: 600,
+                              padding: '2px 6px',
+                              borderRadius: '6px',
+                              background: '#3b82f622',
+                              color: '#93c5fd',
+                            }}
+                          >
+                            ref: {evRef}
+                          </span>
+                        )}
+                      </div>
+                      <div style={{ fontSize: '0.74rem', color: 'var(--muted)', marginTop: '2px' }}>
+                        {ev.buyer_email || 'sem e-mail'} • {formatDateTime(ev.created_at)}
+                      </div>
+                    </div>
+                    <div style={{ textAlign: 'right' }}>
+                      <div style={{ fontWeight: 700, color: 'var(--success)' }}>
+                        {formatCurrency(Number(ev.amount) || 0)}
+                      </div>
+                      <div style={{ fontSize: '0.72rem', color: 'var(--muted)' }}>{ev.status}</div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
+      </div>
+
+      {/* Two columns: Ranking de Indicações (ref_code) + Mural de Lapidação (ct4_feature_requests) */}
+      <div
+        style={{
+          display: 'grid',
+          gridTemplateColumns: 'repeat(auto-fit, minmax(400px, 1fr))',
+          gap: '16px',
+        }}
+      >
+        {/* Ranking de Indicações (ref_code) */}
+        <section
+          style={{
+            background: 'var(--surface)',
+            border: '1px solid var(--border)',
+            borderRadius: '12px',
+            padding: '18px 20px',
+          }}
+        >
+          <div
+            style={{
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              gap: '8px',
+              marginBottom: '12px',
+            }}
+          >
+            <h3
+              style={{
+                margin: 0,
+                fontSize: '0.98rem',
+                display: 'flex',
+                alignItems: 'center',
+                gap: '8px',
+              }}
+            >
+              <Award size={17} color="#60a5fa" />
+              Ranking de Indicações (<code>?ref=&#123;slug&#125;</code>)
+            </h3>
+            <span style={{ fontSize: '0.74rem', color: '#93c5fd', fontWeight: 700 }}>
+              Comissão: R$ 80 / venda
+            </span>
+          </div>
+
+          {referralRanking.length === 0 ? (
+            <p style={{ fontSize: '0.84rem', color: 'var(--muted)', margin: 0 }}>
+              Nenhuma indicação registrada ainda via <code>?ref=&#123;slug&#125;</code> ou{' '}
+              <code>sck=ref_&#123;slug&#125;</code>.
+            </p>
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+              {referralRanking.map((row, idx) => (
                 <div
-                  key={ev.id}
+                  key={row.refCode}
                   style={{
                     display: 'flex',
                     justifyContent: 'space-between',
                     alignItems: 'center',
+                    gap: '10px',
                     padding: '9px 12px',
                     borderRadius: '8px',
                     background: '#0d1322',
@@ -753,21 +1373,182 @@ export function SalesFunnelTab() {
                   }}
                 >
                   <div>
-                    <div style={{ fontWeight: 600 }}>
-                      {ev.product_name || ev.product_id || ev.event_name}
+                    <div style={{ fontWeight: 700 }}>
+                      #{idx + 1} • <code>{row.refCode}</code>
                     </div>
-                    <div style={{ fontSize: '0.74rem', color: 'var(--muted)' }}>
-                      {ev.buyer_email || 'sem e-mail'} • {formatDateTime(ev.created_at)}
+                    <div style={{ fontSize: '0.74rem', color: 'var(--muted)', marginTop: '2px' }}>
+                      {row.preRegistrations} pré-cadastro(s) • {row.approvedSales} venda(s) aprovada(s)
+                      {row.latestAt ? ` • último em ${formatDateTime(row.latestAt)}` : ''}
                     </div>
                   </div>
                   <div style={{ textAlign: 'right' }}>
-                    <div style={{ fontWeight: 700, color: 'var(--success)' }}>
-                      {formatCurrency(Number(ev.amount) || 0)}
+                    <div style={{ fontWeight: 700, color: row.commissionTotal > 0 ? 'var(--success)' : 'var(--muted)' }}>
+                      {formatCurrency(row.commissionTotal)}
                     </div>
-                    <div style={{ fontSize: '0.72rem', color: 'var(--muted)' }}>{ev.status}</div>
+                    <div style={{ fontSize: '0.7rem', color: 'var(--muted)' }}>comissão</div>
                   </div>
                 </div>
               ))}
+            </div>
+          )}
+        </section>
+
+        {/* Mural de Lapidação (ct4_feature_requests) */}
+        <section
+          style={{
+            background: 'var(--surface)',
+            border: '1px solid var(--border)',
+            borderRadius: '12px',
+            padding: '18px 20px',
+          }}
+        >
+          <div
+            style={{
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              gap: '8px',
+              marginBottom: '12px',
+              flexWrap: 'wrap',
+            }}
+          >
+            <h3
+              style={{
+                margin: 0,
+                fontSize: '0.98rem',
+                display: 'flex',
+                alignItems: 'center',
+                gap: '8px',
+              }}
+            >
+              <Lightbulb size={17} color="#fbbf24" />
+              Mural de Lapidação (<code>ct4_feature_requests</code>)
+            </h3>
+            <span style={{ fontSize: '0.72rem', color: 'var(--muted)' }}>
+              Ordenado por votos
+            </span>
+          </div>
+
+          {featureUpdateError && (
+            <div
+              style={{
+                background: '#f59e0b1a',
+                border: '1px solid #f59e0b44',
+                color: '#fbbf24',
+                padding: '10px 12px',
+                borderRadius: '8px',
+                fontSize: '0.78rem',
+                marginBottom: '10px',
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                gap: '8px',
+                flexWrap: 'wrap',
+              }}
+            >
+              <span>{featureUpdateError}</span>
+              <button
+                type="button"
+                className="btn btn-ghost"
+                style={{ fontSize: '0.74rem', padding: '4px 8px' }}
+                onClick={() => void handleCopy('feature_sql', FEATURE_UPDATE_SQL_SNIPPET)}
+              >
+                {copiedKey === 'feature_sql' ? <Check size={12} /> : <Copy size={12} />}
+                {copiedKey === 'feature_sql' ? 'SQL Copiado!' : 'Copiar SQL'}
+              </button>
+            </div>
+          )}
+
+          {featureTableMissing ? (
+            <p style={{ fontSize: '0.84rem', color: 'var(--muted)', margin: 0 }}>
+              Tabela <code>ct4_feature_requests</code> ainda não encontrada no Supabase.
+            </p>
+          ) : featureRequests.length === 0 ? (
+            <p style={{ fontSize: '0.84rem', color: 'var(--muted)', margin: 0 }}>
+              Nenhuma sugestão enviada pelos clientes ainda.
+            </p>
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+              {featureRequests.map((item) => {
+                const statusNorm = normalizeFeatureStatus(item.status);
+                const statusMeta = getFeatureStatusMeta(statusNorm);
+                const isUpdating = updatingFeatureId === item.id;
+                return (
+                  <div
+                    key={item.id}
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      gap: '12px',
+                      padding: '10px 12px',
+                      borderRadius: '8px',
+                      background: '#0d1322',
+                      border: '1px solid var(--border)',
+                      fontSize: '0.82rem',
+                    }}
+                  >
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                        <span
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '4px',
+                            fontSize: '0.72rem',
+                            fontWeight: 700,
+                            padding: '2px 7px',
+                            borderRadius: '999px',
+                            background: '#1e293b',
+                            color: '#fbbf24',
+                          }}
+                        >
+                          <ThumbsUp size={11} />
+                          {item.votes}
+                        </span>
+                        <span style={{ fontWeight: 600 }}>{item.title}</span>
+                      </div>
+                      {item.description && (
+                        <div style={{ fontSize: '0.74rem', color: 'var(--muted)', marginTop: '3px' }}>
+                          {item.description}
+                        </div>
+                      )}
+                      <div style={{ fontSize: '0.72rem', color: 'var(--muted)', marginTop: '3px' }}>
+                        /{item.store_slug} • {item.category || 'melhoria'} • {formatDateTime(item.created_at)}
+                      </div>
+                    </div>
+
+                    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '6px' }}>
+                      <span
+                        style={{
+                          fontSize: '0.7rem',
+                          fontWeight: 700,
+                          padding: '2px 8px',
+                          borderRadius: '999px',
+                          background: statusMeta.bg,
+                          color: statusMeta.color,
+                          whiteSpace: 'nowrap',
+                        }}
+                      >
+                        {statusMeta.label}
+                      </span>
+                      <button
+                        type="button"
+                        className="btn btn-ghost"
+                        disabled={isUpdating}
+                        onClick={() => void handleAdvanceFeatureStatus(item)}
+                        style={{
+                          fontSize: '0.7rem',
+                          padding: '4px 8px',
+                          whiteSpace: 'nowrap',
+                        }}
+                      >
+                        {isUpdating ? 'Salvando...' : statusMeta.nextLabel}
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           )}
         </section>
