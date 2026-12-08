@@ -534,11 +534,11 @@ export function SalesFunnelTab() {
   const productBreakdown = useMemo(() => {
     const summary: Record<
       ProductCode,
-      { leads: number; provisioned: number; approvedSales: number; revenue: number }
+      { leads: number; provisioned: number; approvedSales: number; revenue: number; featureRequests: number }
     > = {
-      'vitrine-express': { leads: 0, provisioned: 0, approvedSales: 0, revenue: 0 },
-      'crm-estamparia': { leads: 0, provisioned: 0, approvedSales: 0, revenue: 0 },
-      'controle-revendas': { leads: 0, provisioned: 0, approvedSales: 0, revenue: 0 },
+      'vitrine-express': { leads: 0, provisioned: 0, approvedSales: 0, revenue: 0, featureRequests: 0 },
+      'crm-estamparia': { leads: 0, provisioned: 0, approvedSales: 0, revenue: 0, featureRequests: 0 },
+      'controle-revendas': { leads: 0, provisioned: 0, approvedSales: 0, revenue: 0, featureRequests: 0 },
     };
 
     for (const store of pendingStores) {
@@ -556,8 +556,18 @@ export function SalesFunnelTab() {
       summary[code].revenue += Number(ev.amount) || 0;
     }
 
+    for (const req of featureRequests) {
+      const hint = `${req.category || ''} ${req.store_slug || ''} ${req.title || ''}`.toLowerCase();
+      const code: ProductCode = hint.includes('estamparia')
+        ? 'crm-estamparia'
+        : hint.includes('revenda') || hint.includes('consignado')
+          ? 'controle-revendas'
+          : 'vitrine-express';
+      summary[code].featureRequests += 1;
+    }
+
     return summary;
-  }, [pendingStores, salesEvents, resolveSaleProductCode]);
+  }, [pendingStores, salesEvents, featureRequests, resolveSaleProductCode]);
 
   const filteredStores = useMemo(() => {
     if (productFilter === 'all') return pendingStores;
@@ -1203,6 +1213,35 @@ export function SalesFunnelTab() {
             const meta = PRODUCT_META[code];
             const stats = productBreakdown[code];
             const isSelected = productFilter === code;
+            const convRate = stats.leads > 0 ? Math.round((stats.approvedSales / stats.leads) * 100) : 0;
+            const semaphore =
+              stats.approvedSales >= 2 || (stats.approvedSales >= 1 && convRate >= 25) || stats.provisioned >= 2
+                ? {
+                    label: '🟢 Escalar',
+                    bg: 'rgba(16, 185, 129, 0.16)',
+                    border: 'rgba(52, 211, 153, 0.4)',
+                    color: '#6ee7b7',
+                  }
+                : stats.leads >= 5 && stats.approvedSales === 0
+                  ? {
+                      label: '🟡 Ajustar Oferta',
+                      bg: 'rgba(245, 158, 11, 0.16)',
+                      border: 'rgba(251, 191, 36, 0.4)',
+                      color: '#fcd34d',
+                    }
+                  : stats.featureRequests >= 3 && stats.approvedSales === 0
+                    ? {
+                        label: '🟡 Ajustar Oferta',
+                        bg: 'rgba(245, 158, 11, 0.16)',
+                        border: 'rgba(251, 191, 36, 0.4)',
+                        color: '#fcd34d',
+                      }
+                    : {
+                        label: '🔵 Monitorar',
+                        bg: 'rgba(56, 189, 248, 0.14)',
+                        border: 'rgba(56, 189, 248, 0.35)',
+                        color: '#7dd3fc',
+                      };
             return (
               <div
                 key={code}
@@ -1232,7 +1271,24 @@ export function SalesFunnelTab() {
                   </span>
                   <code style={{ fontSize: '0.68rem', color: 'var(--muted)' }}>{code}</code>
                 </div>
-                <div style={{ fontWeight: 700, fontSize: '0.9rem' }}>{meta.label}</div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+                  <div style={{ fontWeight: 700, fontSize: '0.9rem' }}>{meta.label}</div>
+                  <span
+                    title={`Leads: ${stats.leads} | Vendas: ${stats.approvedSales} | Melhorias: ${stats.featureRequests}`}
+                    style={{
+                      fontSize: '0.68rem',
+                      fontWeight: 700,
+                      padding: '2px 8px',
+                      borderRadius: '999px',
+                      background: semaphore.bg,
+                      border: `1px solid ${semaphore.border}`,
+                      color: semaphore.color,
+                      whiteSpace: 'nowrap',
+                    }}
+                  >
+                    {semaphore.label}
+                  </span>
+                </div>
                 <div style={{ display: 'flex', gap: '12px', fontSize: '0.76rem', color: 'var(--muted)', flexWrap: 'wrap' }}>
                   <span>
                     Leads: <strong style={{ color: 'var(--text)' }}>{stats.leads}</strong>
@@ -1242,6 +1298,9 @@ export function SalesFunnelTab() {
                   </span>
                   <span>
                     Vendas: <strong style={{ color: 'var(--text)' }}>{stats.approvedSales}</strong> ({formatCurrency(stats.revenue)})
+                  </span>
+                  <span>
+                    Melhorias: <strong style={{ color: 'var(--text)' }}>{stats.featureRequests}</strong>
                   </span>
                 </div>
               </div>
