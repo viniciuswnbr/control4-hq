@@ -37,7 +37,7 @@ interface CheckoutHealthItem {
   error?: string;
 }
 
-type ProductCode = 'vitrine-express' | 'crm-estamparia' | 'controle-revendas';
+type ProductCode = string;
 type ProductFilter = 'all' | ProductCode;
 type FeatureStatus = 'aberto' | 'em_construcao' | 'entregue';
 
@@ -107,10 +107,16 @@ interface ReferralSummaryRow {
   latestAt: string | null;
 }
 
-const PRODUCT_META: Record<
-  ProductCode,
-  { code: ProductCode; label: string; shortLabel: string; price: number; accent: string; isLabs: boolean }
-> = {
+interface ProductMetaItem {
+  code: ProductCode;
+  label: string;
+  shortLabel: string;
+  price: number;
+  accent: string;
+  isLabs: boolean;
+}
+
+const PRODUCT_META: Record<string, ProductMetaItem> = {
   'vitrine-express': {
     code: 'vitrine-express',
     label: 'Vitrine Express',
@@ -135,9 +141,93 @@ const PRODUCT_META: Record<
     accent: '#fbbf24',
     isLabs: true,
   },
+  'orcamento-express': {
+    code: 'orcamento-express',
+    label: 'Orçamento Express PDF + Pix',
+    shortLabel: 'Orçamento Express',
+    price: 147,
+    accent: '#fbbf24',
+    isLabs: true,
+  },
+  'cardapio-qr': {
+    code: 'cardapio-qr',
+    label: 'Cardápio QR Code de Mesa & Balcão',
+    shortLabel: 'Cardápio QR',
+    price: 197,
+    accent: '#fbbf24',
+    isLabs: true,
+  },
+  'agenda-express': {
+    code: 'agenda-express',
+    label: 'Agenda Rápida de Serviços',
+    shortLabel: 'Agenda Express',
+    price: 247,
+    accent: '#fbbf24',
+    isLabs: true,
+  },
+  'encomendas-express': {
+    code: 'encomendas-express',
+    label: 'Controle de Encomendas & Prazos',
+    shortLabel: 'Encomendas Express',
+    price: 197,
+    accent: '#fbbf24',
+    isLabs: true,
+  },
+  'consignado-express': {
+    code: 'consignado-express',
+    label: 'Painel de Comissões & Consignado',
+    shortLabel: 'Consignado Express',
+    price: 197,
+    accent: '#fbbf24',
+    isLabs: true,
+  },
+  'contratos-express': {
+    code: 'contratos-express',
+    label: 'Gerador de Contratos & Recibos',
+    shortLabel: 'Contratos & Recibos',
+    price: 127,
+    accent: '#fbbf24',
+    isLabs: true,
+  },
+  'calc-pro': {
+    code: 'calc-pro',
+    label: 'Calculadora Pro de Precificação',
+    shortLabel: 'Calculadora Pro',
+    price: 67,
+    accent: '#fbbf24',
+    isLabs: true,
+  },
+  'kit-balcao': {
+    code: 'kit-balcao',
+    label: 'Kit Operação Balcão Digital',
+    shortLabel: 'Kit Balcão',
+    price: 97,
+    accent: '#fbbf24',
+    isLabs: true,
+  },
+  'cofre-whatsapp': {
+    code: 'cofre-whatsapp',
+    label: 'Cofre de Scripts & Respostas WhatsApp',
+    shortLabel: 'Cofre WhatsApp',
+    price: 37,
+    accent: '#fbbf24',
+    isLabs: true,
+  },
 };
 
-const PRODUCT_CODES: ProductCode[] = ['vitrine-express', 'crm-estamparia', 'controle-revendas'];
+function getProductMeta(code: string): ProductMetaItem {
+  if (PRODUCT_META[code]) return PRODUCT_META[code];
+  return {
+    code,
+    label: code,
+    shortLabel: code,
+    price: 0,
+    accent: '#38bdf8',
+    isLabs: true,
+  };
+}
+
+const PRODUCT_CODES: ProductCode[] = Object.keys(PRODUCT_META);
 const REFERRAL_COMMISSION_BRL = 80;
 
 const DEFAULT_CHECKOUTS: CheckoutHealthItem[] = [
@@ -256,11 +346,20 @@ function formatDateTime(iso: string | null): string {
 
 function normalizeProductCode(raw: string | null | undefined): ProductCode {
   const clean = String(raw || '').trim().toLowerCase();
-  if (clean === 'crm-estamparia' || clean.includes('estamparia')) return 'crm-estamparia';
-  if (clean === 'controle-revendas' || clean.includes('revenda') || clean.includes('consignado')) {
-    return 'controle-revendas';
-  }
-  return 'vitrine-express';
+  if (!clean) return 'vitrine-express';
+  if (PRODUCT_META[clean]) return clean;
+  if (clean.includes('estamparia')) return 'crm-estamparia';
+  if (clean.includes('revenda')) return 'controle-revendas';
+  if (clean.includes('consignado')) return 'consignado-express';
+  if (clean.includes('orcamento')) return 'orcamento-express';
+  if (clean.includes('cardapio')) return 'cardapio-qr';
+  if (clean.includes('agenda')) return 'agenda-express';
+  if (clean.includes('encomenda')) return 'encomendas-express';
+  if (clean.includes('contrato') || clean.includes('recibo')) return 'contratos-express';
+  if (clean.includes('calc')) return 'calc-pro';
+  if (clean.includes('balcao')) return 'kit-balcao';
+  if (clean.includes('cofre') || clean.includes('script')) return 'cofre-whatsapp';
+  return clean;
 }
 
 function extractReferralFromPayload(rawPayload: Record<string, unknown> | null | undefined): string {
@@ -520,29 +619,42 @@ export function SalesFunnelTab() {
         if (fromStore) return fromStore;
       }
       const haystack = `${ev.product_id || ''} ${ev.product_name || ''}`.toLowerCase();
-      if (haystack.includes('estamparia') || haystack.includes('crm-estamparia')) {
-        return 'crm-estamparia';
+      for (const knownCode of PRODUCT_CODES) {
+        if (haystack.includes(knownCode)) return knownCode;
       }
-      if (haystack.includes('revenda') || haystack.includes('consignado')) {
-        return 'controle-revendas';
-      }
+      if (haystack.includes('estamparia')) return 'crm-estamparia';
+      if (haystack.includes('revenda')) return 'controle-revendas';
       return 'vitrine-express';
     },
     [storeProductBySlug]
   );
 
+  const dynamicProductCodes = useMemo(() => {
+    const set = new Set<string>(PRODUCT_CODES);
+    for (const store of pendingStores) {
+      if (store.product_code) set.add(normalizeProductCode(store.product_code));
+    }
+    for (const ev of salesEvents) {
+      if (ev.status === 'approved') set.add(resolveSaleProductCode(ev));
+    }
+    return Array.from(set);
+  }, [pendingStores, salesEvents, resolveSaleProductCode]);
+
   const productBreakdown = useMemo(() => {
     const summary: Record<
       ProductCode,
       { leads: number; provisioned: number; approvedSales: number; revenue: number; featureRequests: number }
-    > = {
-      'vitrine-express': { leads: 0, provisioned: 0, approvedSales: 0, revenue: 0, featureRequests: 0 },
-      'crm-estamparia': { leads: 0, provisioned: 0, approvedSales: 0, revenue: 0, featureRequests: 0 },
-      'controle-revendas': { leads: 0, provisioned: 0, approvedSales: 0, revenue: 0, featureRequests: 0 },
-    };
+    > = {};
+
+    for (const code of dynamicProductCodes) {
+      summary[code] = { leads: 0, provisioned: 0, approvedSales: 0, revenue: 0, featureRequests: 0 };
+    }
 
     for (const store of pendingStores) {
       const code = normalizeProductCode(store.product_code);
+      if (!summary[code]) {
+        summary[code] = { leads: 0, provisioned: 0, approvedSales: 0, revenue: 0, featureRequests: 0 };
+      }
       summary[code].leads += 1;
       if (store.status === 'provisioned') {
         summary[code].provisioned += 1;
@@ -552,22 +664,34 @@ export function SalesFunnelTab() {
     for (const ev of salesEvents) {
       if (ev.status !== 'approved') continue;
       const code = resolveSaleProductCode(ev);
+      if (!summary[code]) {
+        summary[code] = { leads: 0, provisioned: 0, approvedSales: 0, revenue: 0, featureRequests: 0 };
+      }
       summary[code].approvedSales += 1;
       summary[code].revenue += Number(ev.amount) || 0;
     }
 
     for (const req of featureRequests) {
       const hint = `${req.category || ''} ${req.store_slug || ''} ${req.title || ''}`.toLowerCase();
-      const code: ProductCode = hint.includes('estamparia')
-        ? 'crm-estamparia'
-        : hint.includes('revenda') || hint.includes('consignado')
-          ? 'controle-revendas'
-          : 'vitrine-express';
+      let code: ProductCode = 'vitrine-express';
+      for (const knownCode of dynamicProductCodes) {
+        if (hint.includes(knownCode)) {
+          code = knownCode;
+          break;
+        }
+      }
+      if (code === 'vitrine-express') {
+        if (hint.includes('estamparia')) code = 'crm-estamparia';
+        else if (hint.includes('revenda') || hint.includes('consignado')) code = 'controle-revendas';
+      }
+      if (!summary[code]) {
+        summary[code] = { leads: 0, provisioned: 0, approvedSales: 0, revenue: 0, featureRequests: 0 };
+      }
       summary[code].featureRequests += 1;
     }
 
     return summary;
-  }, [pendingStores, salesEvents, featureRequests, resolveSaleProductCode]);
+  }, [dynamicProductCodes, pendingStores, salesEvents, featureRequests, resolveSaleProductCode]);
 
   const filteredStores = useMemo(() => {
     if (productFilter === 'all') return pendingStores;
@@ -1182,9 +1306,9 @@ export function SalesFunnelTab() {
             >
               Todos ({pendingStores.length})
             </button>
-            {PRODUCT_CODES.map((code) => {
-              const meta = PRODUCT_META[code];
-              const count = productBreakdown[code].leads;
+            {dynamicProductCodes.map((code) => {
+              const meta = getProductMeta(code);
+              const count = (productBreakdown[code] && productBreakdown[code].leads) || 0;
               const active = productFilter === code;
               return (
                 <button
@@ -1209,9 +1333,9 @@ export function SalesFunnelTab() {
             gap: '12px',
           }}
         >
-          {PRODUCT_CODES.map((code) => {
-            const meta = PRODUCT_META[code];
-            const stats = productBreakdown[code];
+          {dynamicProductCodes.map((code) => {
+            const meta = getProductMeta(code);
+            const stats = productBreakdown[code] || { leads: 0, provisioned: 0, approvedSales: 0, revenue: 0, featureRequests: 0 };
             const isSelected = productFilter === code;
             const convRate = stats.leads > 0 ? Math.round((stats.approvedSales / stats.leads) * 100) : 0;
             const semaphore =
