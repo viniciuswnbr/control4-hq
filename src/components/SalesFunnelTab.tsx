@@ -444,7 +444,7 @@ export function SalesFunnelTab() {
   const [updatingFeatureId, setUpdatingFeatureId] = useState<string | null>(null);
   const [productFilter, setProductFilter] = useState<ProductFilter>('all');
   const [loadingData, setLoadingData] = useState(true);
-  const [copiedKey, setCopiedKey] = useState<'sql' | 'webhook' | 'feature_sql' | null>(null);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [sentinelRun, setSentinelRun] = useState<SentinelRunRow | null>(null);
   const [sentinelExpanded, setSentinelExpanded] = useState(false);
 
@@ -556,7 +556,7 @@ export function SalesFunnelTab() {
     void runHealthCheck();
   }, [loadFunnelData, runHealthCheck]);
 
-  const handleCopy = async (key: 'sql' | 'webhook' | 'feature_sql', text: string) => {
+  const handleCopy = async (key: string, text: string) => {
     try {
       await navigator.clipboard.writeText(text);
       setCopiedKey(key);
@@ -1810,6 +1810,36 @@ export function SalesFunnelTab() {
                 const statusNorm = normalizeFeatureStatus(item.status);
                 const statusMeta = getFeatureStatusMeta(statusNorm);
                 const isUpdating = updatingFeatureId === item.id;
+                const rawCat = String(item.category || '').trim().toLowerCase();
+                const textForClass = `${item.title || ''} ${item.description || ''}`
+                  .toLowerCase()
+                  .normalize('NFD')
+                  .replace(/[\u0300-\u036f]/g, '');
+                const autoClass =
+                  rawCat === 'bug' || rawCat === 'melhoria' || rawCat === 'novo_nicho'
+                    ? rawCat
+                    : /\b(erro|bug|quebr|nao funciona|trav|falha|404|500|branco|sumiu)\b/.test(textForClass)
+                      ? 'bug'
+                      : /\b(nicho|segmento|ramo|template|modelo|barbearia|pizzaria|petshop|clinica|imobili|restaurante|oficina|otica|estetica)\b/.test(textForClass)
+                        ? 'novo_nicho'
+                        : 'melhoria';
+                const classBadge =
+                  autoClass === 'bug'
+                    ? { label: '🐛 Bug', bg: '#ef444422', color: '#f87171' }
+                    : autoClass === 'novo_nicho'
+                      ? { label: '🌱 Novo Nicho', bg: '#10b98122', color: '#34d399' }
+                      : { label: '✨ Melhoria', bg: '#38bdf822', color: '#38bdf8' };
+                const executionPrompt = [
+                  `# Tarefa do Mural de Lapidação (${classBadge.label})`,
+                  `- Repositório alvo: C:\\Users\\shev\\Documents\\ct4`,
+                  `- Classificação: ${autoClass} | Votos: ${item.votes} | Loja origem: /${item.store_slug}`,
+                  `- Título: ${item.title}`,
+                  item.description ? `- Detalhes: ${item.description}` : null,
+                  `- Ação esperada: Ler ECOSYSTEM_STATE.md, implementar a solução no ct4 preservando GA4/Clarity e validar antes do push.`,
+                ]
+                  .filter(Boolean)
+                  .join('\n');
+                const promptKey = `feature_prompt_${item.id}`;
                 return (
                   <div
                     key={item.id}
@@ -1843,6 +1873,18 @@ export function SalesFunnelTab() {
                           <ThumbsUp size={11} />
                           {item.votes}
                         </span>
+                        <span
+                          style={{
+                            fontSize: '0.7rem',
+                            fontWeight: 700,
+                            padding: '2px 8px',
+                            borderRadius: '999px',
+                            background: classBadge.bg,
+                            color: classBadge.color,
+                          }}
+                        >
+                          {classBadge.label}
+                        </span>
                         <span style={{ fontWeight: 600 }}>{item.title}</span>
                       </div>
                       {item.description && (
@@ -1851,7 +1893,7 @@ export function SalesFunnelTab() {
                         </div>
                       )}
                       <div style={{ fontSize: '0.72rem', color: 'var(--muted)', marginTop: '3px' }}>
-                        /{item.store_slug} • {item.category || 'melhoria'} • {formatDateTime(item.created_at)}
+                        /{item.store_slug} • {autoClass} • {formatDateTime(item.created_at)}
                       </div>
                     </div>
 
@@ -1869,19 +1911,35 @@ export function SalesFunnelTab() {
                       >
                         {statusMeta.label}
                       </span>
-                      <button
-                        type="button"
-                        className="btn btn-ghost"
-                        disabled={isUpdating}
-                        onClick={() => void handleAdvanceFeatureStatus(item)}
-                        style={{
-                          fontSize: '0.7rem',
-                          padding: '4px 8px',
-                          whiteSpace: 'nowrap',
-                        }}
-                      >
-                        {isUpdating ? 'Salvando...' : statusMeta.nextLabel}
-                      </button>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                        <button
+                          type="button"
+                          className="btn btn-ghost"
+                          onClick={() => void handleCopy(promptKey, executionPrompt)}
+                          style={{
+                            fontSize: '0.7rem',
+                            padding: '4px 8px',
+                            whiteSpace: 'nowrap',
+                            borderColor: '#38bdf844',
+                            color: copiedKey === promptKey ? '#34d399' : '#7dd3fc',
+                          }}
+                        >
+                          {copiedKey === promptKey ? '✅ Prompt Copiado!' : '⚡ Gerar Prompt de Execução'}
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-ghost"
+                          disabled={isUpdating}
+                          onClick={() => void handleAdvanceFeatureStatus(item)}
+                          style={{
+                            fontSize: '0.7rem',
+                            padding: '4px 8px',
+                            whiteSpace: 'nowrap',
+                          }}
+                        >
+                          {isUpdating ? 'Salvando...' : statusMeta.nextLabel}
+                        </button>
+                      </div>
                     </div>
                   </div>
                 );
