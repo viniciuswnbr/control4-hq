@@ -5,12 +5,15 @@ import {
   Award,
   Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Copy,
   ExternalLink,
   Filter,
   Layers,
   Lightbulb,
   RefreshCw,
+  Shield,
   ShoppingBag,
   ThumbsUp,
   TrendingUp,
@@ -75,6 +78,25 @@ interface FeatureRequestRow {
   votes: number;
   status: string;
   created_at: string;
+}
+
+interface SentinelFailureItem {
+  category: string;
+  label: string;
+  detail?: string;
+}
+
+interface SentinelRunRow {
+  id: string;
+  ran_at: string;
+  status: 'ok' | 'falha';
+  total_urls: number;
+  passed_checks: number;
+  failed_checks: number;
+  summary_json?: {
+    duration_ms?: number;
+    failures?: SentinelFailureItem[];
+  } | null;
 }
 
 interface ReferralSummaryRow {
@@ -324,6 +346,8 @@ export function SalesFunnelTab() {
   const [productFilter, setProductFilter] = useState<ProductFilter>('all');
   const [loadingData, setLoadingData] = useState(true);
   const [copiedKey, setCopiedKey] = useState<'sql' | 'webhook' | 'feature_sql' | null>(null);
+  const [sentinelRun, setSentinelRun] = useState<SentinelRunRow | null>(null);
+  const [sentinelExpanded, setSentinelExpanded] = useState(false);
 
   const runHealthCheck = useCallback(async () => {
     setHealthLoading(true);
@@ -377,7 +401,7 @@ export function SalesFunnelTab() {
         .limit(100);
     };
 
-    const [storesRes, salesRes, featuresRes] = await Promise.all([
+    const [storesRes, salesRes, featuresRes, sentinelRes] = await Promise.all([
       fetchPendingStores(),
       supabase
         .from('sales_events')
@@ -392,7 +416,19 @@ export function SalesFunnelTab() {
         .order('votes', { ascending: false })
         .order('created_at', { ascending: false })
         .limit(50),
+      supabase
+        .from('hq_sentinel_runs')
+        .select('id,ran_at,status,total_urls,passed_checks,failed_checks,summary_json')
+        .order('ran_at', { ascending: false })
+        .limit(1)
+        .maybeSingle(),
     ]);
+
+    if (!sentinelRes.error && sentinelRes.data) {
+      setSentinelRun(sentinelRes.data as SentinelRunRow);
+    } else {
+      setSentinelRun(null);
+    }
 
     if (storesRes.data) {
       setPendingStores(storesRes.data as PendingStoreRow[]);
@@ -694,8 +730,126 @@ export function SalesFunnelTab() {
     </div>
   );
 
+  const sentinelFailures = sentinelRun?.summary_json?.failures || [];
+  const sentinelIsOk = sentinelRun?.status === 'ok';
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
+      {/* Sentinela Diário (06:00 BRT) */}
+      <div
+        style={{
+          background: 'var(--surface)',
+          border: sentinelRun
+            ? sentinelIsOk
+              ? '1px solid rgba(16, 185, 129, 0.35)'
+              : '1px solid rgba(245, 158, 11, 0.45)'
+            : '1px solid var(--border)',
+          borderRadius: '12px',
+          padding: '14px 18px',
+          display: 'flex',
+          flexDirection: 'column',
+          gap: '10px',
+        }}
+      >
+        <div
+          style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            flexWrap: 'wrap',
+            gap: '12px',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+            <Shield size={17} color={sentinelRun ? (sentinelIsOk ? '#34d399' : '#fbbf24') : '#94a3b8'} />
+            <strong style={{ fontSize: '0.92rem' }}>🛡️ Sentinela Diário (06:00 BRT)</strong>
+            {sentinelRun ? (
+              <span
+                style={{
+                  fontSize: '0.74rem',
+                  fontWeight: 700,
+                  padding: '2px 10px',
+                  borderRadius: '999px',
+                  background: sentinelIsOk ? 'rgba(16, 185, 129, 0.16)' : 'rgba(245, 158, 11, 0.16)',
+                  color: sentinelIsOk ? '#34d399' : '#fbbf24',
+                }}
+              >
+                {sentinelIsOk ? '✅ Tudo Operacional' : `⚠️ Atenção (${sentinelRun.failed_checks} falha(s))`}
+              </span>
+            ) : (
+              <span style={{ fontSize: '0.76rem', color: 'var(--muted)' }}>
+                Aguardando primeira varredura em hq_sentinel_runs
+              </span>
+            )}
+          </div>
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: '14px', flexWrap: 'wrap', fontSize: '0.78rem', color: 'var(--muted)' }}>
+            {sentinelRun && (
+              <>
+                <span>
+                  Última varredura: <strong style={{ color: 'var(--text)' }}>{formatDateTime(sentinelRun.ran_at)}</strong>
+                </span>
+                <span>
+                  URLs auditadas: <strong style={{ color: 'var(--text)' }}>{sentinelRun.total_urls}</strong>
+                </span>
+                <span>
+                  Checks: <strong style={{ color: '#34d399' }}>{sentinelRun.passed_checks} ok</strong>
+                  {sentinelRun.failed_checks > 0 ? (
+                    <>
+                      {' / '}
+                      <strong style={{ color: '#fbbf24' }}>{sentinelRun.failed_checks} falha(s)</strong>
+                    </>
+                  ) : null}
+                </span>
+              </>
+            )}
+            {sentinelFailures.length > 0 && (
+              <button
+                type="button"
+                className="btn btn-ghost"
+                style={{ padding: '4px 10px', fontSize: '0.75rem', display: 'inline-flex', alignItems: 'center', gap: '4px' }}
+                onClick={() => setSentinelExpanded((prev) => !prev)}
+              >
+                {sentinelExpanded ? (
+                  <>
+                    Ocultar detalhes <ChevronUp size={14} />
+                  </>
+                ) : (
+                  <>
+                    Ver detalhes ({sentinelFailures.length}) <ChevronDown size={14} />
+                  </>
+                )}
+              </button>
+            )}
+          </div>
+        </div>
+
+        {sentinelExpanded && sentinelFailures.length > 0 && (
+          <div
+            style={{
+              background: '#0b1120',
+              border: '1px solid var(--border-light)',
+              borderRadius: '8px',
+              padding: '10px 12px',
+              maxHeight: '220px',
+              overflowY: 'auto',
+              fontSize: '0.76rem',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '6px',
+            }}
+          >
+            {sentinelFailures.map((item, idx) => (
+              <div key={`${item.category}-${idx}`} style={{ display: 'flex', gap: '8px', alignItems: 'baseline' }}>
+                <span style={{ color: '#fbbf24', fontWeight: 700, flexShrink: 0 }}>[{item.category}]</span>
+                <span style={{ color: 'var(--text)' }}>{item.label}</span>
+                {item.detail ? <span style={{ color: 'var(--muted)' }}>— {item.detail}</span> : null}
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
       {/* Top KPI Cards */}
       <div
         style={{
