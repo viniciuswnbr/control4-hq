@@ -1,4 +1,4 @@
-﻿<#
+<#
 .SYNOPSIS
     Executa o bloco do Radar de Ofertas V2 para um supermercado específico.
 .DESCRIPTION
@@ -8,7 +8,7 @@
       - 17:30 -> .\run_radar_bloco.ps1 -Store Nagumo
 #>
 param(
-    [ValidateSet("Tauste", "Carrefour", "Nagumo", "all")]
+    [ValidateSet("Tauste", "Carrefour", "Nagumo", "Pão de Açúcar", "all")]
     [string]$Store = "Tauste"
 )
 

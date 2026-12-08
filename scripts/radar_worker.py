@@ -1,10 +1,13 @@
 import argparse
 import gc
+import json
 import os
 import re
 import time
 import unicodedata
+import urllib.error
 import urllib.parse
+import urllib.request
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from playwright.sync_api import sync_playwright
@@ -39,7 +42,13 @@ if not SUPABASE_KEY:
 
 supabase = create_client(SUPABASE_URL, SUPABASE_KEY)
 
-ACTIVE_STORES = ["Tauste", "Carrefour", "Nagumo"]
+ACTIVE_STORES = ["Tauste", "Carrefour", "Nagumo", "Pão de Açúcar"]
+
+# Pão de Açúcar — Unidade Av. Independência, 821 (Taubaté/SP, CEP 12031-000 / 12031-001)
+PAO_DE_ACUCAR_CEP = os.getenv("PAO_DE_ACUCAR_CEP", "12031000")
+PAO_DE_ACUCAR_STORE_ID = int(os.getenv("PAO_DE_ACUCAR_STORE_ID", "461"))
+PAO_DE_ACUCAR_SEARCH_API = "https://api.vendas.gpa.digital/pa/search/search"
+PAO_DE_ACUCAR_RATE_LIMIT_SEC = 0.35
 
 STOP_WORDS = {
     "de", "da", "do", "das", "dos", "com", "sem", "para", "em", "e", "ou", "tipo",
@@ -246,6 +255,8 @@ def infer_store_from_url(url: str) -> str | None:
         return "Carrefour"
     if "nagumo.com" in low:
         return "Nagumo"
+    if "paodeacucar.com" in low:
+        return "Pão de Açúcar"
     return None
 
 
@@ -376,10 +387,118 @@ def buscar_nagumo(
     return None, None, None
 
 
+def _query_pao_de_acucar_api(term: str, results_per_page: int = 20) -> list[dict]:
+    """Consulta a API pública de busca do Pão de Açúcar (GPA Digital) com rate-limit leve."""
+    time.sleep(PAO_DE_ACUCAR_RATE_LIMIT_SEC)
+    payload = json.dumps({
+        "terms": term,
+        "page": 1,
+        "sortBy": "relevance",
+        "resultsPerPage": results_per_page,
+        "allowRedirect": False,
+        "storeId": PAO_DE_ACUCAR_STORE_ID,
+        "department": "ecom",
+        "customerPlus": True,
+        "partner": "fallback",
+        "postalCode": PAO_DE_ACUCAR_CEP,
+    }).encode("utf-8")
+    req = urllib.request.Request(
+        PAO_DE_ACUCAR_SEARCH_API,
+        data=payload,
+        headers={
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+            "Origin": "https://www.paodeacucar.com",
+            "Referer": "https://www.paodeacucar.com/",
+            "User-Agent": (
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+            ),
+        },
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=12) as resp:
+        data = json.loads(resp.read().decode("utf-8"))
+        return data.get("products") or []
+
+
+def _parse_gpa_product_price(prod_item: dict) -> float | None:
+    raw = prod_item.get("price")
+    if raw is None:
+        raw = prod_item.get("sellPrice") or prod_item.get("priceFrom")
+    try:
+        val = float(raw)
+        if 0.5 <= val <= 5000:
+            return round(val, 2)
+    except (TypeError, ValueError):
+        pass
+    return None
+
+
+def buscar_pao_de_acucar(
+    page,
+    termo: str,
+    ref: float = 0.0,
+    exclude_keywords: list[str] | None = None,
+    search_query: str | None = None,
+):
+    q = search_query or termo
+    search_url = f"https://www.paodeacucar.com/busca?terms={urllib.parse.quote_plus(q)}"
+    candidates: list[tuple[str, float, str]] = []
+
+    # 1. Tentativa principal via API pública GPA Digital
+    try:
+        products = _query_pao_de_acucar_api(q, results_per_page=20)
+        for item in products:
+            if item.get("stock") is False:
+                continue
+            title = str(item.get("name") or "").strip()
+            price = _parse_gpa_product_price(item)
+            if not title or not price:
+                continue
+            link = item.get("urlDetails") or item.get("url") or search_url
+            if isinstance(link, str) and link.startswith("/"):
+                link = f"https://www.paodeacucar.com{link}"
+            candidates.append((title, price, str(link)))
+
+        best = pick_best_candidate(candidates, termo, ref, exclude_keywords)
+        if best:
+            return best[0], best[1], best[2]
+    except Exception:
+        pass
+
+    # 2. Fallback seguro via Playwright DOM caso a API falhe ou limite
+    try:
+        page.goto(search_url, timeout=15000, wait_until="domcontentloaded")
+        page.wait_for_timeout(3000)
+        cards = page.evaluate("""() => {
+            return Array.from(document.querySelectorAll('a[href*="/produto/"]')).map(a => ({
+                href: a.getAttribute('href') || '',
+                title: (a.querySelector('h2, h3, p')?.innerText || a.innerText || '').replace(/\\s+/g, ' ').trim(),
+                text: (a.closest('[class*="card" i], [class*="product" i]')?.innerText || a.parentElement?.innerText || a.innerText || '').replace(/\\s+/g, ' ').trim()
+            })).filter(c => c.text.includes('R$') && c.text.length < 360);
+        }""")
+        dom_candidates = []
+        for c in cards:
+            price = extract_best_price_from_text(c["text"])
+            if price:
+                href = c["href"]
+                link = f"https://www.paodeacucar.com{href}" if href.startswith("/") else (href or search_url)
+                dom_candidates.append((c["title"], price, link))
+        best = pick_best_candidate(dom_candidates, termo, ref, exclude_keywords)
+        if best:
+            return best[0], best[1], best[2]
+    except Exception:
+        pass
+
+    return None, None, None
+
+
 STORE_FETCHERS = {
     "Tauste": buscar_tauste,
     "Carrefour": buscar_carrefour,
     "Nagumo": buscar_nagumo,
+    "Pão de Açúcar": buscar_pao_de_acucar,
 }
 
 
@@ -480,10 +599,53 @@ def explorar_nagumo(page, termo: str) -> list[tuple[str, float, str]]:
     return items
 
 
+def explorar_pao_de_acucar(page, termo: str) -> list[tuple[str, float, str]]:
+    items = []
+    search_url = f"https://www.paodeacucar.com/busca?terms={urllib.parse.quote_plus(termo)}"
+    try:
+        products = _query_pao_de_acucar_api(termo, results_per_page=30)
+        for item in products:
+            if item.get("stock") is False:
+                continue
+            title = str(item.get("name") or "").strip()
+            price = _parse_gpa_product_price(item)
+            if not title or not price:
+                continue
+            link = item.get("urlDetails") or item.get("url") or search_url
+            if isinstance(link, str) and link.startswith("/"):
+                link = f"https://www.paodeacucar.com{link}"
+            items.append((title[:220], round(price, 2), str(link)))
+        if items:
+            return items
+    except Exception:
+        pass
+
+    try:
+        page.goto(search_url, timeout=15000, wait_until="domcontentloaded")
+        page.wait_for_timeout(2800)
+        cards = page.evaluate("""() => {
+            return Array.from(document.querySelectorAll('a[href*="/produto/"]')).slice(0, 30).map(a => ({
+                href: a.getAttribute('href') || '',
+                title: (a.querySelector('h2, h3, p')?.innerText || a.innerText || '').replace(/\\s+/g, ' ').trim(),
+                text: (a.closest('[class*="card" i], [class*="product" i]')?.innerText || a.parentElement?.innerText || a.innerText || '').replace(/\\s+/g, ' ').trim()
+            })).filter(c => c.title && c.text.includes('R$') && c.text.length < 360);
+        }""")
+        for c in cards:
+            price = extract_best_price_from_text(c["text"])
+            if price:
+                href = c["href"]
+                link = f"https://www.paodeacucar.com{href}" if href.startswith("/") else (href or search_url)
+                items.append((c["title"][:220], round(price, 2), link))
+    except Exception:
+        pass
+    return items
+
+
 STORE_EXPLORERS = {
     "Tauste": explorar_tauste,
     "Carrefour": explorar_carrefour,
     "Nagumo": explorar_nagumo,
+    "Pão de Açúcar": explorar_pao_de_acucar,
 }
 
 
@@ -910,7 +1072,7 @@ def parse_args():
     )
     parser.add_argument(
         "--store",
-        choices=["Tauste", "Carrefour", "Nagumo", "all"],
+        choices=["Tauste", "Carrefour", "Nagumo", "Pão de Açúcar", "pao_de_acucar", "all"],
         default="all",
         help="Supermercado alvo quando --mode store ou --mode explore",
     )
@@ -924,12 +1086,14 @@ def parse_args():
 
 if __name__ == "__main__":
     args = parse_args()
+    if args.store == "pao_de_acucar":
+        args.store = "Pão de Açúcar"
 
     if args.mode == "favorites":
-        print("Radar Worker V3 — Modo Favoritos (3 supermercados)...")
+        print("Radar Worker V3 — Modo Favoritos (4 supermercados)...")
         run_favorites_mode()
     elif args.mode == "all":
-        print("Radar Worker V3 — Modo Lista Total Manual (21 itens nos 3 supermercados)...")
+        print("Radar Worker V3 — Modo Lista Total Manual (4 supermercados)...")
         run_store_mode("all")
     elif args.mode == "explore":
         print(f"Radar Worker V3 — Modo Explorar Catálogo ({args.store}, termo='{args.termo}')...")
@@ -938,7 +1102,7 @@ if __name__ == "__main__":
         print(f"Radar Worker V3 — Modo Bloco ({args.store})...")
         run_store_mode(args.store)
     else:
-        print("Radar Worker V3 (Daemon: Tauste, Carrefour, Nagumo + Favoritos) ativo...")
+        print("Radar Worker V3 (Daemon: Tauste, Carrefour, Nagumo, Pão de Açúcar + Favoritos) ativo...")
         while True:
             try:
                 res = (

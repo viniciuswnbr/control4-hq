@@ -210,14 +210,20 @@
   }
 }
 
-/* Sync Status Grid (Tauste / Carrefour / Nagumo) */
+/* Sync Status Grid (Tauste / Carrefour / Nagumo / Pão de Açúcar) */
 .radar-sync-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 10px;
 }
 
-@media (max-width: 680px) {
+@media (max-width: 900px) {
+  .radar-sync-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 560px) {
   .radar-sync-grid {
     grid-template-columns: 1fr;
   }
@@ -772,8 +778,14 @@
 
 .radar-basket-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 8px;
+}
+
+@media (max-width: 900px) {
+  .radar-basket-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 @media (max-width: 560px) {
@@ -1086,14 +1098,57 @@
 
 .radar-store-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 10px;
 }
 
-@media (max-width: 640px) {
+@media (max-width: 900px) {
+  .radar-store-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 560px) {
   .radar-store-grid {
     grid-template-columns: 1fr;
   }
+}
+
+/* Identidade Institucional Pão de Açúcar (Verde #007a33) */
+.radar-store-unit-badge {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: #dcfce7;
+  color: #007a33;
+  border: 1px solid #86efac;
+  font-size: 10px;
+  font-weight: 700;
+  vertical-align: middle;
+}
+
+.radar-sync-card.is-pa-brand,
+.radar-basket-chip.is-pa-brand,
+.radar-store-box.is-pa-brand {
+  border-top: 3px solid #007a33;
+}
+
+.radar-store-pill.is-pa-brand {
+  border-color: #86efac;
+  color: #007a33;
+  background: #f0fdf4;
+}
+
+.radar-filter-pill.is-pa-filter {
+  border-color: #86efac;
+  color: #007a33;
+}
+
+.radar-filter-pill.is-active-pa {
+  background: #007a33;
+  border-color: #007a33;
+  color: #ffffff;
 }
 
 .radar-store-box {

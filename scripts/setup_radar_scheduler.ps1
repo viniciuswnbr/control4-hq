@@ -1,8 +1,8 @@
-﻿<#
+<#
 .SYNOPSIS
     Configura ou atualiza as duas tarefas diárias do Radar de Ofertas V3 no Agendador de Tarefas do Windows.
 .DESCRIPTION
-    Agenda a execução exclusiva dos itens Favoritos nos 3 supermercados (Tauste, Carrefour, Nagumo):
+    Agenda a execução exclusiva dos itens Favoritos nos 4 supermercados (Tauste, Carrefour, Nagumo, Pão de Açúcar Av. Independência):
       - RadarOfertas_Manha_07h -> 07:00 todos os dias
       - RadarOfertas_Tarde_16h -> 16:00 todos os dias
 #>

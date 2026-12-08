@@ -164,10 +164,71 @@ async function buscarTauste(
   return { preco: best.preco, link: url };
 }
 
+async function buscarPaoDeAcucar(
+  termo: string
+): Promise<{ preco: number; link: string } | null> {
+  const searchUrl = `https://www.paodeacucar.com/busca?terms=${encodeURIComponent(termo)}`;
+  try {
+    const response = await fetch('https://api.vendas.gpa.digital/pa/search/search', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+        Origin: 'https://www.paodeacucar.com',
+        Referer: 'https://www.paodeacucar.com/',
+        'User-Agent': USER_AGENT,
+      },
+      body: JSON.stringify({
+        terms: termo,
+        page: 1,
+        sortBy: 'relevance',
+        resultsPerPage: 15,
+        allowRedirect: false,
+        storeId: 461,
+        department: 'ecom',
+        customerPlus: true,
+        partner: 'fallback',
+        postalCode: '12031000',
+      }),
+      signal: AbortSignal.timeout(8500),
+    });
+    if (!response.ok) return null;
+    const data = (await response.json()) as {
+      products?: Array<{
+        name?: string;
+        price?: number;
+        stock?: boolean;
+        urlDetails?: string;
+      }>;
+    };
+    const keywords = extractKeywords(termo);
+    const candidates: Array<{ preco: number; score: number; link: string }> = [];
+    for (const item of data.products ?? []) {
+      if (item.stock === false || !item.name || typeof item.price !== 'number') continue;
+      if (item.price <= 0) continue;
+      if (!matchesProductTitle(item.name, keywords)) continue;
+      candidates.push({
+        preco: item.price,
+        score: scoreTitleMatch(item.name, keywords),
+        link: item.urlDetails || searchUrl,
+      });
+    }
+    if (candidates.length === 0) return null;
+    const maxScore = Math.max(...candidates.map((c) => c.score));
+    const best = candidates
+      .filter((c) => c.score === maxScore)
+      .sort((a, b) => a.preco - b.preco)[0];
+    return { preco: best.preco, link: best.link };
+  } catch {
+    return null;
+  }
+}
+
 async function buscarProduto(prod: ProdutoInput): Promise<ProdutoResult> {
-  const [carrefour, tauste] = await Promise.all([
+  const [carrefour, tauste, paoDeAcucar] = await Promise.all([
     buscarCarrefour(prod.nome),
     buscarTauste(prod.nome),
+    buscarPaoDeAcucar(prod.nome),
   ]);
 
   const candidatos: Array<{ preco: number; mercado: string; link: string }> =
@@ -184,6 +245,13 @@ async function buscarProduto(prod: ProdutoInput): Promise<ProdutoResult> {
       preco: tauste.preco,
       mercado: 'Tauste',
       link: tauste.link,
+    });
+  }
+  if (paoDeAcucar) {
+    candidatos.push({
+      preco: paoDeAcucar.preco,
+      mercado: 'Pão de Açúcar',
+      link: paoDeAcucar.link,
     });
   }
 

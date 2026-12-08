@@ -38,7 +38,7 @@ interface RadarExecucao {
 }
 
 interface RadarSupermarketSync {
-  supermarket: 'Tauste' | 'Carrefour' | 'Nagumo' | string;
+  supermarket: 'Tauste' | 'Carrefour' | 'Nagumo' | 'Pão de Açúcar' | string;
   status: 'idle' | 'updating' | 'done' | 'error' | string;
   progress_current: number;
   progress_total: number;
@@ -101,13 +101,22 @@ interface CatalogoDescobertaItem {
   updated_at?: string | null;
 }
 
-const SUPERMARKETS_ORDER = ['Tauste', 'Carrefour', 'Nagumo'] as const;
+const SUPERMARKETS_ORDER = ['Tauste', 'Carrefour', 'Nagumo', 'Pão de Açúcar'] as const;
 type StoreName = (typeof SUPERMARKETS_ORDER)[number];
+
+const STORE_SUBTITLE: Partial<Record<StoreName, string>> = {
+  'Pão de Açúcar': 'Av. Independência',
+};
+
+function getStoreDisplayLabel(store: string): string {
+  return store === 'Pão de Açúcar' ? 'Pão de Açúcar (Av. Independência)' : store;
+}
 
 const DEFAULT_SYNC_ROWS: RadarSupermarketSync[] = [
   { supermarket: 'Tauste', status: 'idle', progress_current: 0, progress_total: 0, next_scheduled_hint: '07:00 / 16:00' },
   { supermarket: 'Carrefour', status: 'idle', progress_current: 0, progress_total: 0, next_scheduled_hint: '07:00 / 16:00' },
   { supermarket: 'Nagumo', status: 'idle', progress_current: 0, progress_total: 0, next_scheduled_hint: '07:00 / 16:00' },
+  { supermarket: 'Pão de Açúcar', status: 'idle', progress_current: 0, progress_total: 0, next_scheduled_hint: '07:00 / 16:00' },
 ];
 
 const DELIVERY_SHORTCUTS: DeliveryShortcut[] = [
@@ -184,6 +193,7 @@ function getStoreEntries(item: RadarProduto): Record<StoreName, StorePriceEntry 
     Tauste: null,
     Carrefour: null,
     Nagumo: null,
+    'Pão de Açúcar': null,
   };
 
   if (item.prices_by_store && typeof item.prices_by_store === 'object') {
@@ -520,7 +530,7 @@ export function RadarOfertas() {
               setShowSuccessBanner(false);
             } else if (row.status === 'concluido') {
               setBlockAllExecStatus(null);
-              setSuccessMessage('3 supermercados atualizados em blocos com sucesso!');
+              setSuccessMessage('4 supermercados atualizados em blocos com sucesso!');
               setShowSuccessBanner(true);
               void Promise.all([loadSyncStatus(), loadProdutos()]);
             } else if (row.status === 'erro') {
@@ -638,9 +648,9 @@ export function RadarOfertas() {
 
   // Resumo Comparativo Hoje: vitórias por loja + valor total da cesta por mercado
   const resumoComparativo = useMemo(() => {
-    const wins: Record<StoreName, number> = { Tauste: 0, Carrefour: 0, Nagumo: 0 };
-    const basketTotal: Record<StoreName, number> = { Tauste: 0, Carrefour: 0, Nagumo: 0 };
-    const basketCount: Record<StoreName, number> = { Tauste: 0, Carrefour: 0, Nagumo: 0 };
+    const wins: Record<StoreName, number> = { Tauste: 0, Carrefour: 0, Nagumo: 0, 'Pão de Açúcar': 0 };
+    const basketTotal: Record<StoreName, number> = { Tauste: 0, Carrefour: 0, Nagumo: 0, 'Pão de Açúcar': 0 };
+    const basketCount: Record<StoreName, number> = { Tauste: 0, Carrefour: 0, Nagumo: 0, 'Pão de Açúcar': 0 };
 
     produtos.forEach((item) => {
       const comp = getComparisonSummary(item);
@@ -664,7 +674,7 @@ export function RadarOfertas() {
     const idx = syncList.findIndex((s) => s.status === 'updating');
     if (idx === -1) return null;
     const current = syncList[idx];
-    return `Bloco ${idx + 1}/3: ${current.supermarket} (${current.progress_current}/${current.progress_total})...`;
+    return `Bloco ${idx + 1}/${SUPERMARKETS_ORDER.length}: ${current.supermarket} (${current.progress_current}/${current.progress_total})...`;
   }, [syncList]);
 
   const handleAtualizarFavoritos = async () => {
@@ -704,7 +714,7 @@ export function RadarOfertas() {
     setSubmittingBlockAll(false);
 
     if (error) {
-      setErrorMsg(`Erro ao iniciar atualização dos 3 supermercados: ${error.message}`);
+      setErrorMsg(`Erro ao iniciar atualização dos 4 supermercados: ${error.message}`);
       return;
     }
 
@@ -1071,7 +1081,7 @@ export function RadarOfertas() {
           </div>
         </div>
 
-        {/* Destaque de Menor Preço entre os 3 Mercados + Menor Histórico */}
+        {/* Destaque de Menor Preço entre os 4 Mercados + Menor Histórico */}
         <div className="radar-fav-highlights">
           {mercado && precoAtual !== null ? (
             <div className="radar-winner-banner">
@@ -1096,7 +1106,7 @@ export function RadarOfertas() {
               )}
             </div>
           ) : (
-            <span className="radar-val-pending">Aguardando consulta nos 3 supermercados</span>
+            <span className="radar-val-pending">Aguardando consulta nos 4 supermercados</span>
           )}
 
           {menorHistorico !== null && (
@@ -1106,7 +1116,7 @@ export function RadarOfertas() {
           )}
         </div>
 
-        {/* Comparativo lado a lado dos 3 mercados */}
+        {/* Comparativo lado a lado dos 4 mercados */}
         <div className="radar-store-grid">
           {SUPERMARKETS_ORDER.map((store) => {
             const entry = comp.entries[store];
@@ -1131,11 +1141,16 @@ export function RadarOfertas() {
               <div
                 key={store}
                 className={`radar-store-box ${isCheapest ? 'is-cheapest' : ''} ${
-                  entryPrice === null ? 'is-empty' : ''
-                }`}
+                  store === 'Pão de Açúcar' ? 'is-pa-brand' : ''
+                } ${entryPrice === null ? 'is-empty' : ''}`}
               >
                 <div className="radar-store-box-top">
-                  <span className="radar-store-box-name">{store}</span>
+                  <span className="radar-store-box-name">
+                    {store}
+                    {STORE_SUBTITLE[store] && (
+                      <span className="radar-store-unit-badge">{STORE_SUBTITLE[store]}</span>
+                    )}
+                  </span>
                   {href && (
                     <a
                       href={href}
@@ -1238,14 +1253,15 @@ export function RadarOfertas() {
             </div>
           )}
 
-          {/* Pílulas comparativas das 3 lojas */}
+          {/* Pílulas comparativas das 4 lojas */}
           <div className="radar-compare-pills">
             {SUPERMARKETS_ORDER.map((store) => {
               const entry = comp.entries[store];
               const isCheapest = mercado === store && entry !== null;
+              const isPa = store === 'Pão de Açúcar';
               if (!entry || typeof entry.price !== 'number') {
                 return (
-                  <span key={store} className="radar-store-pill is-missing">
+                  <span key={store} className={`radar-store-pill is-missing ${isPa ? 'is-pa-brand' : ''}`}>
                     {store}: —
                   </span>
                 );
@@ -1257,15 +1273,15 @@ export function RadarOfertas() {
                   href={href}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className={`radar-store-pill ${isCheapest ? 'is-cheapest' : ''}`}
-                  title={entry.matched_title || `Ver ${nome} no ${store}`}
+                  className={`radar-store-pill ${isCheapest ? 'is-cheapest' : ''} ${isPa ? 'is-pa-brand' : ''}`}
+                  title={entry.matched_title || `Ver ${nome} no ${getStoreDisplayLabel(store)}`}
                 >
                   {store}: {formatBRL(entry.price)} <ExternalLink size={11} />
                 </a>
               ) : (
                 <span
                   key={store}
-                  className={`radar-store-pill ${isCheapest ? 'is-cheapest' : ''}`}
+                  className={`radar-store-pill ${isCheapest ? 'is-cheapest' : ''} ${isPa ? 'is-pa-brand' : ''}`}
                 >
                   {store}: {formatBRL(entry.price)}
                 </span>
@@ -1485,7 +1501,7 @@ export function RadarOfertas() {
                 <div className="radar-status-banner radar-status-running" role="status">
                   <Loader2 size={18} className="radar-spinner" />
                   <span>
-                    Consultando apenas seus {favoritos.length} itens favoritos nos 3 supermercados...
+                    Consultando apenas seus {favoritos.length} itens favoritos nos 4 supermercados...
                   </span>
                 </div>
               )}
@@ -1569,6 +1585,8 @@ export function RadarOfertas() {
                       <div
                         key={sync.supermarket}
                         className={`radar-sync-card ${
+                          sync.supermarket === 'Pão de Açúcar' ? 'is-pa-brand' : ''
+                        } ${
                           isUpdating
                             ? 'is-updating'
                             : isDone
@@ -1579,7 +1597,12 @@ export function RadarOfertas() {
                         }`}
                       >
                         <div className="radar-sync-top">
-                          <span className="radar-sync-name">{sync.supermarket}</span>
+                          <span className="radar-sync-name">
+                            {sync.supermarket}
+                            {sync.supermarket === 'Pão de Açúcar' && (
+                              <span className="radar-store-unit-badge">Av. Independência</span>
+                            )}
+                          </span>
                           {sync.next_scheduled_hint && !isUpdating && (
                             <span className="radar-sync-hint">{sync.next_scheduled_hint}</span>
                           )}
@@ -1633,8 +1656,13 @@ export function RadarOfertas() {
                   const total = resumoComparativo.basketTotal[store];
                   const count = resumoComparativo.basketCount[store];
                   return (
-                    <div key={store} className="radar-basket-chip">
-                      <span className="radar-basket-store">{store}</span>
+                    <div key={store} className={`radar-basket-chip ${store === 'Pão de Açúcar' ? 'is-pa-brand' : ''}`}>
+                      <span className="radar-basket-store">
+                        {store}
+                        {STORE_SUBTITLE[store] && (
+                          <span className="radar-store-unit-badge">{STORE_SUBTITLE[store]}</span>
+                        )}
+                      </span>
                       <span className="radar-basket-val">
                         {count > 0 ? formatBRL(total) : '—'}
                       </span>
@@ -1664,16 +1692,18 @@ export function RadarOfertas() {
               <div className="radar-filter-group">
                 <span className="radar-filter-label">Mais barato em</span>
                 <div className="radar-chip-row">
-                  {(['Todos', 'Tauste', 'Carrefour', 'Nagumo'] as const).map((store) => (
+                  {(['Todos', 'Tauste', 'Carrefour', 'Nagumo', 'Pão de Açúcar'] as const).map((store) => (
                     <button
                       key={store}
                       type="button"
                       className={`radar-filter-pill ${
-                        storeFilter === store ? 'is-active-blue' : ''
+                        store === 'Pão de Açúcar' ? 'is-pa-filter' : ''
+                      } ${
+                        storeFilter === store ? (store === 'Pão de Açúcar' ? 'is-active-pa' : 'is-active-blue') : ''
                       }`}
                       onClick={() => setStoreFilter(store)}
                     >
-                      {store}
+                      {store === 'Pão de Açúcar' ? 'Pão de Açúcar (Independência)' : store}
                     </button>
                   ))}
                 </div>
@@ -1728,7 +1758,7 @@ export function RadarOfertas() {
             ) : (
               <div className="radar-table-card">
                 <div className="radar-table-header radar-table-header-v21">
-                  <span>Produto & Comparativo (3 Mercados)</span>
+                  <span>Produto & Comparativo (4 Mercados)</span>
                   <span>Anterior</span>
                   <span>Preço Atual</span>
                   <span>Variação</span>
@@ -1759,7 +1789,7 @@ export function RadarOfertas() {
                         void handleExplorarCatalogo(exploreTerm);
                       }
                     }}
-                    placeholder="Buscar produto nos 3 mercados (ex: iogurte, cerveja, fralda...)"
+                    placeholder="Buscar produto nos 4 mercados (ex: iogurte, cerveja, fralda...)"
                     aria-label="Termo para descobrir no catálogo dos supermercados"
                   />
                 </div>
@@ -1778,7 +1808,7 @@ export function RadarOfertas() {
                   ) : (
                     <>
                       <Search size={17} />
-                      Buscar nos 3 Mercados
+                      Buscar nos 4 Mercados
                     </>
                   )}
                 </button>
@@ -1798,14 +1828,15 @@ export function RadarOfertas() {
                 <div className="radar-status-banner radar-status-running" role="status">
                   <Loader2 size={18} className="radar-spinner" />
                   <span>
-                    Descobrindo produtos disponíveis em Tauste, Carrefour e Nagumo...
+                    Descobrindo produtos disponíveis em Tauste, Carrefour, Nagumo e Pão de Açúcar...
                   </span>
                 </div>
               )}
 
               <p className="radar-favorites-hint">
                 Descubra os itens disponíveis nos catálogos de <strong>Tauste</strong>,{' '}
-                <strong>Carrefour</strong> e <strong>Nagumo</strong> e selecione quais deseja
+                <strong>Carrefour</strong>, <strong>Nagumo</strong> e{' '}
+                <strong>Pão de Açúcar (Av. Independência)</strong> e selecione quais deseja
                 adicionar à sua lista monitorada ou aos <strong>Favoritos</strong>.
               </p>
             </div>
@@ -1826,16 +1857,18 @@ export function RadarOfertas() {
 
               <div className="radar-explore-filter-row">
                 <div className="radar-chip-row">
-                  {(['Todos', 'Tauste', 'Carrefour', 'Nagumo'] as const).map((store) => (
+                  {(['Todos', 'Tauste', 'Carrefour', 'Nagumo', 'Pão de Açúcar'] as const).map((store) => (
                     <button
                       key={store}
                       type="button"
                       className={`radar-filter-pill ${
-                        exploreStoreFilter === store ? 'is-active-blue' : ''
+                        store === 'Pão de Açúcar' ? 'is-pa-filter' : ''
+                      } ${
+                        exploreStoreFilter === store ? (store === 'Pão de Açúcar' ? 'is-active-pa' : 'is-active-blue') : ''
                       }`}
                       onClick={() => setExploreStoreFilter(store)}
                     >
-                      {store}
+                      {store === 'Pão de Açúcar' ? 'Pão de Açúcar (Independência)' : store}
                     </button>
                   ))}
                 </div>
@@ -1901,7 +1934,7 @@ export function RadarOfertas() {
                   style={{ margin: '0 auto 8px', display: 'block', color: '#64748b' }}
                 />
                 Nenhum item descoberto ainda. Digite um produto acima e clique em{' '}
-                <strong>Buscar nos 3 Mercados</strong> ou clique em{' '}
+                <strong>Buscar nos 4 Mercados</strong> ou clique em{' '}
                 <strong>Varrer Catálogo Geral</strong>.
               </div>
             ) : (
