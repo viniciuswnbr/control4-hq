@@ -134,10 +134,20 @@ export interface AgentThread {
   updated_at?: string;
 }
 
+export interface DecisionCardData {
+  requires_approval: boolean;
+  action_title: string;
+  scope_items: string[];
+  manual_user_step: string;
+}
+
 export interface AgentMessageMetadata {
   technical_spec?: string;
   dispatched_mission_id?: string;
   dispatched_at?: string;
+  mission_id?: string;
+  approved_at?: string;
+  decision_card?: DecisionCardData;
   [key: string]: unknown;
 }
 

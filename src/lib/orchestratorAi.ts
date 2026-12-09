@@ -4,6 +4,7 @@ import { supabase } from './supabase';
 import type {
   AgentMessage,
   AgentThread,
+  DecisionCardData,
   OrchestratorPlan,
   Specialist,
 } from '../types/hq';
@@ -642,6 +643,97 @@ export function requiresAntigravityAction(
     }
   }
   return specialistSlug === 'tech';
+}
+
+export interface ParsedDecisionResult {
+  cleanContent: string;
+  decision: DecisionCardData;
+  isStructured: boolean;
+}
+
+export function parseDecisionBlock(
+  content: string,
+  specialistSlug?: string,
+  fallbackTitle?: string
+): ParsedDecisionResult {
+  const patterns: RegExp[] = [
+    /\[DECISION_CARD\]\s*([\s\S]*?)\s*\[\/DECISION_CARD\]/i,
+    /<!--\s*DECISION_CARD\s*([\s\S]*?)-->/i,
+    /```(?:json)?\s*(\{[\s\S]*?"requires_approval"[\s\S]*?\})\s*```/i,
+  ];
+
+  for (const regex of patterns) {
+    const match = content.match(regex);
+    if (!match || !match[1]) continue;
+    const rawJson = match[1]
+      .replace(/^```(?:json)?\s*/i, '')
+      .replace(/```\s*$/i, '')
+      .trim();
+
+    try {
+      const parsed = JSON.parse(rawJson) as Partial<DecisionCardData>;
+      if (typeof parsed.requires_approval === 'boolean') {
+        const cleanContent = content.replace(match[0], '').trim();
+        const scopeItems = Array.isArray(parsed.scope_items)
+          ? parsed.scope_items
+              .map((item) => String(item).trim())
+              .filter(Boolean)
+          : [];
+
+        const actionTitle =
+          typeof parsed.action_title === 'string' && parsed.action_title.trim()
+            ? parsed.action_title.trim()
+            : fallbackTitle || 'Implementação sugerida pelo especialista';
+
+        const manualUserStep =
+          typeof parsed.manual_user_step === 'string' &&
+          parsed.manual_user_step.trim()
+            ? parsed.manual_user_step.trim()
+            : 'Nenhuma ação manual necessária';
+
+        return {
+          cleanContent,
+          decision: {
+            requires_approval: parsed.requires_approval,
+            action_title: actionTitle,
+            scope_items:
+              scopeItems.length > 0 ? scopeItems : [actionTitle],
+            manual_user_step: manualUserStep,
+          },
+          isStructured: true,
+        };
+      }
+    } catch {
+      // Ignora JSON inválido e tenta próximo padrão/fallback
+    }
+  }
+
+  const requiresApproval = requiresAntigravityAction(content, specialistSlug);
+  const antigravityLine = content.match(/Ação para o Antigravity[^:]*:\s*(.+)/i)?.[1];
+  const userLine = content.match(/Sua Ação Agora[^:]*:\s*(.+)/i)?.[1];
+  const cleanLine = (val?: string) =>
+    val ? val.replace(/[*`]/g, '').replace(/^Sim\s*[—–-]\s*/i, '').trim() : '';
+
+  const derivedTitle =
+    cleanLine(antigravityLine) ||
+    fallbackTitle ||
+    (requiresApproval
+      ? 'Implementar recomendação no sistema'
+      : 'Demanda estratégica / operacional');
+
+  const derivedUserStep =
+    cleanLine(userLine) || 'Nenhuma ação manual necessária';
+
+  return {
+    cleanContent: content,
+    decision: {
+      requires_approval: requiresApproval,
+      action_title: derivedTitle,
+      scope_items: requiresApproval ? [derivedTitle] : [],
+      manual_user_step: derivedUserStep,
+    },
+    isStructured: false,
+  };
 }
 
 export const MANDATORY_CLOSING_PROTOCOL_BLOCK = `---

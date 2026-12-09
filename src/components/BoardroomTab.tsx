@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
+  ArrowLeft,
   Bot,
   Check,
   Clock,
@@ -8,12 +9,15 @@ import {
   Edit3,
   FileCode2,
   FolderGit2,
+  History,
   Loader2,
   MessageSquare,
   RefreshCw,
+  Rocket,
   Save,
   Send,
   Settings,
+  ShieldCheck,
   Sparkles,
   Trash2,
   X,
@@ -25,7 +29,7 @@ import {
   compileTechnicalSpecForAntigravity,
   dispatchToOrchestrator,
   loadSpecialists,
-  requiresAntigravityAction,
+  parseDecisionBlock,
   saveSpecialistSystemMd,
   sendMessageInThread,
 } from '../lib/orchestratorAi';
@@ -35,6 +39,7 @@ import type {
   AgentMessage,
   AgentMessageMetadata,
   AgentThread,
+  DecisionCardData,
   Mission,
   ModelChainsConfig,
   ProjectContext,
@@ -92,7 +97,40 @@ function getMissionStatusMeta(mission: Mission): {
   }
 }
 
+interface ConfirmApprovalState {
+  msg: AgentMessage;
+  decision: DecisionCardData;
+  targetProjId: string;
+  targetProjLabel: string;
+  targetAgentId: string;
+  specialistName: string;
+}
+
+interface MissionOriginInfo {
+  slug: string;
+  name: string;
+  threadTitle?: string;
+}
+
+function getProjectLabelByAgentId(agentId: string): string {
+  const found = BOARDROOM_PROJECTS.find((p) => p.agentId === agentId);
+  return found ? found.label : agentId;
+}
+
+function extractMissionTitle(rawIdea: string): string {
+  const firstLine = rawIdea.split('\n')[0]?.trim() || rawIdea.trim();
+  return firstLine.replace(/^\[Boardroom\s*•\s*[^\]]+\]\s*/i, '').trim() || firstLine;
+}
+
+function extractBoardroomSpecialistFromIdea(rawIdea: string): string | null {
+  const match = rawIdea.match(/^\[Boardroom\s*•\s*([^\]]+)\]/i);
+  return match?.[1]?.trim() || null;
+}
+
 export function BoardroomTab({ agents, onMissionCreated }: BoardroomTabProps) {
+  // View Mode ('workspace' | 'history')
+  const [viewMode, setViewMode] = useState<'workspace' | 'history'>('workspace');
+
   // Specialists & Threads
   const [specialists, setSpecialists] = useState<Specialist[]>([]);
   const [threads, setThreads] = useState<AgentThread[]>([]);
@@ -149,6 +187,20 @@ export function BoardroomTab({ agents, onMissionCreated }: BoardroomTabProps) {
     null
   );
   const [savingSpecialist, setSavingSpecialist] = useState(false);
+
+  // Explicit Approval Confirmation Modal
+  const [confirmApprovalModal, setConfirmApprovalModal] =
+    useState<ConfirmApprovalState | null>(null);
+
+  // Audit History State
+  const [allMissions, setAllMissions] = useState<Mission[]>([]);
+  const [loadingHistory, setLoadingHistory] = useState<boolean>(false);
+  const [historyProjectFilter, setHistoryProjectFilter] =
+    useState<string>('all');
+  const [historyStatusFilter, setHistoryStatusFilter] = useState<string>('all');
+  const [missionOriginById, setMissionOriginById] = useState<
+    Record<string, MissionOriginInfo>
+  >({});
 
   const selectedProject = useMemo(() => {
     if (!selectedProjectId) return null;
@@ -268,9 +320,93 @@ export function BoardroomTab({ agents, onMissionCreated }: BoardroomTabProps) {
     }
   }, [resolvedAgentId]);
 
+  const loadAllMissionsAndOrigins = useCallback(async () => {
+    setLoadingHistory(true);
+    const [missionsRes, msgsRes] = await Promise.all([
+      supabase
+        .from('missions')
+        .select('*')
+        .order('created_at', { ascending: false })
+        .limit(120),
+      supabase
+        .from('hq_agent_messages')
+        .select('thread_id, metadata')
+        .not('metadata', 'is', null)
+        .order('created_at', { ascending: false })
+        .limit(300),
+    ]);
+
+    if (!missionsRes.error && Array.isArray(missionsRes.data)) {
+      setAllMissions(missionsRes.data as Mission[]);
+    }
+
+    if (!msgsRes.error && Array.isArray(msgsRes.data)) {
+      const threadMap = new Map(threads.map((t) => [t.id, t]));
+      const origins: Record<string, MissionOriginInfo> = {};
+      for (const row of msgsRes.data as Array<{
+        thread_id: string;
+        metadata: AgentMessageMetadata | null;
+      }>) {
+        const mId =
+          row.metadata?.mission_id || row.metadata?.dispatched_mission_id;
+        if (!mId || origins[mId]) continue;
+        const thread = threadMap.get(row.thread_id);
+        if (thread) {
+          const spec = specialistBySlug.get(thread.specialist_slug);
+          origins[mId] = {
+            slug: thread.specialist_slug,
+            name: spec?.name || thread.specialist_slug,
+            threadTitle: thread.title,
+          };
+        }
+      }
+      setMissionOriginById(origins);
+    }
+    setLoadingHistory(false);
+  }, [threads, specialistBySlug]);
+
+  const missionsById = useMemo(() => {
+    const map = new Map<string, Mission>();
+    for (const m of allMissions) {
+      map.set(m.id, m);
+    }
+    for (const m of projectMissions) {
+      map.set(m.id, m);
+    }
+    return map;
+  }, [allMissions, projectMissions]);
+
+  const filteredHistoryMissions = useMemo(() => {
+    return allMissions.filter((m) => {
+      if (
+        historyProjectFilter !== 'all' &&
+        m.agent_id !== historyProjectFilter
+      ) {
+        return false;
+      }
+      if (historyStatusFilter === 'COMPLETED' && m.status !== 'COMPLETED') {
+        return false;
+      }
+      if (historyStatusFilter === 'FAILED' && m.status !== 'FAILED') {
+        return false;
+      }
+      if (
+        historyStatusFilter === 'ACTIVE' &&
+        (m.status === 'COMPLETED' || m.status === 'FAILED')
+      ) {
+        return false;
+      }
+      return true;
+    });
+  }, [allMissions, historyProjectFilter, historyStatusFilter]);
+
   useEffect(() => {
     void loadWorkspaceData();
   }, [loadWorkspaceData]);
+
+  useEffect(() => {
+    void loadAllMissionsAndOrigins();
+  }, [loadAllMissionsAndOrigins]);
 
   useEffect(() => {
     setViewingBatchSummary(false);
@@ -304,10 +440,26 @@ export function BoardroomTab({ agents, onMissionCreated }: BoardroomTabProps) {
       )
       .subscribe();
 
+    const globalChannel = supabase
+      .channel('boardroom-missions-global')
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'missions',
+        },
+        () => {
+          void loadAllMissionsAndOrigins();
+        }
+      )
+      .subscribe();
+
     return () => {
       void supabase.removeChannel(channel);
+      void supabase.removeChannel(globalChannel);
     };
-  }, [resolvedAgentId, loadProjectMissions]);
+  }, [resolvedAgentId, loadProjectMissions, loadAllMissionsAndOrigins]);
 
   const handleSyncRepomix = async () => {
     if (syncingRepomix || !selectedProjectId) return;
@@ -441,17 +593,33 @@ export function BoardroomTab({ agents, onMissionCreated }: BoardroomTabProps) {
     }
   };
 
-  const handleDispatchToIde = async (msg: AgentMessage) => {
+  const handleOpenApprovalModal = (
+    msg: AgentMessage,
+    decision: DecisionCardData
+  ) => {
     if (!activeThread || dispatchingMissionMsgId) return;
+    const targetProjId = activeThread.project_id || selectedProjectId || 'ct4';
+    const targetProj =
+      BOARDROOM_PROJECTS.find((p) => p.id === targetProjId) ||
+      BOARDROOM_PROJECTS[0];
+    const spec = specialistBySlug.get(activeThread.specialist_slug);
+    const specialistName = spec?.name || activeThread.specialist_slug;
 
-    if (
-      msg.metadata?.dispatched_at &&
-      !window.confirm(
-        'Esta especificação já foi enviada ao Antigravity. Deseja reenviar e criar uma nova missão?'
-      )
-    ) {
-      return;
-    }
+    setConfirmApprovalModal({
+      msg,
+      decision,
+      targetProjId,
+      targetProjLabel: targetProj.label,
+      targetAgentId: targetProj.agentId,
+      specialistName,
+    });
+  };
+
+  const handleDispatchToIde = async (
+    msg: AgentMessage,
+    decision?: DecisionCardData
+  ) => {
+    if (!activeThread || dispatchingMissionMsgId) return;
 
     setDispatchingMissionMsgId(msg.id);
     setErrorMessage(null);
@@ -481,7 +649,9 @@ export function BoardroomTab({ agents, onMissionCreated }: BoardroomTabProps) {
           includeRepoContext,
         }));
 
-      const missionTitle = `[Boardroom • ${specialistName}] ${activeThread.title.slice(0, 100)}`;
+      const titleText =
+        decision?.action_title?.trim() || activeThread.title.slice(0, 100);
+      const missionTitle = `[Boardroom • ${specialistName}] ${titleText.slice(0, 120)}`;
 
       const { data: insertedMission, error } = await supabase
         .from('missions')
@@ -492,7 +662,7 @@ export function BoardroomTab({ agents, onMissionCreated }: BoardroomTabProps) {
           generated_spec: technicalSpec,
           status: 'PENDING',
         })
-        .select('id')
+        .select('*')
         .single();
 
       if (error || !insertedMission) {
@@ -517,12 +687,15 @@ export function BoardroomTab({ agents, onMissionCreated }: BoardroomTabProps) {
         }
       }
 
-      const dispatchedAt = new Date().toISOString();
+      const approvedAt = new Date().toISOString();
       const updatedMetadata: AgentMessageMetadata = {
         ...(msg.metadata ?? {}),
         technical_spec: finalTechnicalSpec,
+        mission_id: insertedMission.id,
+        approved_at: approvedAt,
         dispatched_mission_id: insertedMission.id,
-        dispatched_at: dispatchedAt,
+        dispatched_at: approvedAt,
+        ...(decision ? { decision_card: decision } : {}),
       };
 
       const [msgUpdateRes, threadUpdateRes] = await Promise.all([
@@ -553,8 +726,11 @@ export function BoardroomTab({ agents, onMissionCreated }: BoardroomTabProps) {
         );
       }
 
+      setAllMissions((prev) => [insertedMission as Mission, ...prev]);
+      setConfirmApprovalModal(null);
       onMissionCreated?.();
       void loadProjectMissions();
+      void loadAllMissionsAndOrigins();
 
       if (msgUpdateRes.error) {
         throw new Error(
@@ -568,7 +744,7 @@ export function BoardroomTab({ agents, onMissionCreated }: BoardroomTabProps) {
       }
 
       setStatusFeedback(
-        `Spec técnica compilada e enviada ao Antigravity (${targetProj.agentId}) via shev-bridge.py.`
+        `Aprovado e enviado ao Antigravity (${targetProj.agentId}) via shev-bridge.py.`
       );
     } catch (err) {
       setErrorMessage(
@@ -824,6 +1000,22 @@ export function BoardroomTab({ agents, onMissionCreated }: BoardroomTabProps) {
 
             <button
               type="button"
+              className={`btn btn-sm ${viewMode === 'history' ? 'btn-ai' : 'btn-ghost'}`}
+              onClick={() => {
+                const nextMode = viewMode === 'history' ? 'workspace' : 'history';
+                setViewMode(nextMode);
+                if (nextMode === 'history') {
+                  void loadAllMissionsAndOrigins();
+                }
+              }}
+              title="Visualizar histórico auditável de todas as implementações"
+            >
+              <History size={14} />
+              📜 Histórico de Implementações ({allMissions.length})
+            </button>
+
+            <button
+              type="button"
               className="btn btn-sm btn-ghost"
               onClick={() => void handleOpenModelsModal()}
               title="Configurar modelos Gemini ativos (hq_system_config)"
@@ -902,8 +1094,148 @@ export function BoardroomTab({ agents, onMissionCreated }: BoardroomTabProps) {
         </div>
       )}
 
-      {/* Workspace Principal: Sidebar + Janela Isolada */}
-      <div className="orchestrator-workspace">
+      {viewMode === 'history' ? (
+        <section className="audit-history-panel">
+          <div className="audit-history-header">
+            <div>
+              <h3>
+                <History size={18} />
+                📜 Histórico Auditável de Implementações
+              </h3>
+              <p>
+                Registro completo em ordem cronológica reversa de todas as
+                missões enviadas ao Antigravity, cruzadas com o especialista de
+                origem.
+              </p>
+            </div>
+            <div className="audit-history-controls">
+              <select
+                className="input-select"
+                value={historyProjectFilter}
+                onChange={(e) => setHistoryProjectFilter(e.target.value)}
+                aria-label="Filtrar histórico por projeto"
+              >
+                <option value="all">Todos os Projetos</option>
+                {BOARDROOM_PROJECTS.map((p) => (
+                  <option key={p.agentId} value={p.agentId}>
+                    {p.label}
+                  </option>
+                ))}
+              </select>
+
+              <select
+                className="input-select"
+                value={historyStatusFilter}
+                onChange={(e) => setHistoryStatusFilter(e.target.value)}
+                aria-label="Filtrar histórico por status"
+              >
+                <option value="all">Todos os Status</option>
+                <option value="ACTIVE">Em Andamento / Pendente</option>
+                <option value="COMPLETED">Concluídas (COMPLETED)</option>
+                <option value="FAILED">Falhas (FAILED)</option>
+              </select>
+
+              <button
+                type="button"
+                className="btn btn-sm btn-ghost"
+                disabled={loadingHistory}
+                onClick={() => void loadAllMissionsAndOrigins()}
+              >
+                <RefreshCw
+                  size={13}
+                  className={loadingHistory ? 'spin' : undefined}
+                />
+                Atualizar
+              </button>
+
+              <button
+                type="button"
+                className="btn btn-sm btn-ghost"
+                onClick={() => setViewMode('workspace')}
+              >
+                <ArrowLeft size={13} />
+                Voltar ao Orquestrador
+              </button>
+            </div>
+          </div>
+
+          {loadingHistory && allMissions.length === 0 ? (
+            <div className="audit-history-empty">
+              <Loader2 size={22} className="spin" />
+              <span>Carregando histórico de implementações...</span>
+            </div>
+          ) : filteredHistoryMissions.length === 0 ? (
+            <div className="audit-history-empty">
+              <span>Nenhuma missão encontrada para os filtros selecionados.</span>
+            </div>
+          ) : (
+            <div className="audit-history-list">
+              {filteredHistoryMissions.map((m) => {
+                const origin = missionOriginById[m.id];
+                const ideaSpecName = extractBoardroomSpecialistFromIdea(
+                  m.raw_idea
+                );
+                const specialistLabel = origin
+                  ? `${getSpecialistIcon(origin.slug)} ${origin.name}`
+                  : ideaSpecName
+                    ? `🤖 ${ideaSpecName}`
+                    : '⚙️ Origem Direta / Sistema';
+                const projectLabel = getProjectLabelByAgentId(m.agent_id);
+                const titleSummary = extractMissionTitle(m.raw_idea);
+                const statusMeta = getMissionStatusMeta(m);
+                const executionSummary =
+                  m.status === 'FAILED'
+                    ? m.error_reason ||
+                      m.stderr_log ||
+                      m.stdout_log ||
+                      'Falha sem log detalhado.'
+                    : m.stdout_log ||
+                      m.error_reason ||
+                      'Aguardando execução / sem resumo registrado ainda.';
+
+                return (
+                  <article key={m.id} className="audit-history-card">
+                    <div className="audit-history-card-top">
+                      <div className="audit-history-badges">
+                        <span className={`mission-pill ${statusMeta.className}`}>
+                          {m.status}
+                        </span>
+                        <span className="thread-project-tag">
+                          {projectLabel}
+                        </span>
+                        <span className="thread-spec-badge">
+                          {specialistLabel}
+                        </span>
+                      </div>
+                      <div className="audit-history-meta">
+                        <span title={m.id}>ID: {m.id.slice(0, 8)}</span>
+                        <span>
+                          <Clock size={11} /> {formatDateTime(m.created_at)}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="audit-history-title">{titleSummary}</div>
+
+                    <div
+                      className={`audit-history-log ${m.status === 'FAILED' ? 'is-error' : ''}`}
+                    >
+                      <strong>
+                        {m.status === 'FAILED'
+                          ? 'Motivo / Erro:'
+                          : 'Resumo da Execução:'}
+                      </strong>{' '}
+                      <span>{executionSummary}</span>
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          )}
+        </section>
+      ) : (
+        /* Workspace Principal: Sidebar + Janela Isolada */
+        <div className="orchestrator-workspace">
         {/* Sidebar de Especialistas & Caixinhas Isoladas */}
         <aside className="orchestrator-sidebar">
           <div className="sidebar-section-header">
@@ -1152,65 +1484,220 @@ export function BoardroomTab({ agents, onMissionCreated }: BoardroomTabProps) {
                         activeSpecialist?.name || activeThread.specialist_slug;
                       const specRole =
                         activeSpecialist?.role_title || activeThread.title;
-                      const needsIdeAction =
-                        msg.role === 'assistant'
-                          ? requiresAntigravityAction(
-                              msg.content,
-                              activeThread.specialist_slug
-                            )
-                          : false;
-                      const showDirectIdeActions =
-                        msg.role === 'assistant' &&
-                        (dispatchingMissionMsgId === msg.id ||
-                          Boolean(msg.metadata?.dispatched_at) ||
-                          needsIdeAction);
 
-                      const renderIdeActionButtons = () => (
-                        <div className="thread-message-actions">
-                          {dispatchingMissionMsgId === msg.id ? (
-                            <button
-                              type="button"
-                              className="btn btn-sm btn-exec"
-                              disabled
-                            >
-                              <Loader2 size={13} className="spin" />
-                              Compilando & enviando...
-                            </button>
-                          ) : msg.metadata?.dispatched_at ? (
-                            <>
-                              <button
-                                type="button"
-                                className="btn btn-sm btn-dispatched-badge"
-                                disabled
-                                title={
-                                  msg.metadata.dispatched_mission_id
-                                    ? `Mission ID: ${msg.metadata.dispatched_mission_id}`
-                                    : undefined
-                                }
-                              >
-                                {`✓ Enviado ao Antigravity (${formatDateTime(msg.metadata.dispatched_at)})`}
-                              </button>
-                              <button
-                                type="button"
-                                className="btn-resend-link"
-                                disabled={Boolean(dispatchingMissionMsgId)}
-                                onClick={() => void handleDispatchToIde(msg)}
-                              >
-                                Reenviar
-                              </button>
-                            </>
-                          ) : (
-                            <button
-                              type="button"
-                              className="btn btn-sm btn-exec"
-                              disabled={Boolean(dispatchingMissionMsgId)}
-                              onClick={() => void handleDispatchToIde(msg)}
-                            >
-                              ⚡ Executar no Antigravity
-                            </button>
-                          )}
-                        </div>
+                      const parsedDecision =
+                        msg.role === 'assistant'
+                          ? parseDecisionBlock(
+                              msg.content,
+                              activeThread.specialist_slug,
+                              activeThread.title
+                            )
+                          : null;
+
+                      const decision =
+                        msg.metadata?.decision_card || parsedDecision?.decision;
+                      const displayContent =
+                        parsedDecision?.cleanContent ?? msg.content;
+
+                      const linkedMissionId =
+                        msg.metadata?.mission_id ||
+                        msg.metadata?.dispatched_mission_id;
+                      const linkedMission = linkedMissionId
+                        ? missionsById.get(linkedMissionId)
+                        : undefined;
+                      const approvedAt =
+                        msg.metadata?.approved_at ||
+                        msg.metadata?.dispatched_at;
+                      const isDispatched = Boolean(
+                        approvedAt || linkedMissionId
                       );
+
+                      const renderDecisionCard = () => {
+                        if (!decision) return null;
+
+                        if (isDispatched) {
+                          const isCompleted =
+                            linkedMission?.status === 'COMPLETED';
+                          const isFailed = linkedMission?.status === 'FAILED';
+
+                          return (
+                            <div
+                              className={`decision-card ${
+                                isCompleted
+                                  ? 'decision-card-completed'
+                                  : isFailed
+                                    ? 'decision-card-failed'
+                                    : 'decision-card-running'
+                              }`}
+                            >
+                              <div className="decision-card-header">
+                                {isCompleted ? (
+                                  <span className="decision-badge decision-badge-completed">
+                                    ✅ Implementado
+                                  </span>
+                                ) : isFailed ? (
+                                  <span className="decision-badge decision-badge-failed">
+                                    ❌ Falhou na Execução
+                                  </span>
+                                ) : (
+                                  <span className="decision-badge decision-badge-running">
+                                    🚀 Em Execução no Antigravity
+                                  </span>
+                                )}
+                                <div className="decision-card-meta">
+                                  {linkedMission && (
+                                    <span
+                                      className={`mission-pill ${getMissionStatusMeta(linkedMission).className}`}
+                                    >
+                                      {linkedMission.status}
+                                    </span>
+                                  )}
+                                  {linkedMissionId && (
+                                    <span
+                                      className="decision-mission-id"
+                                      title={linkedMissionId}
+                                    >
+                                      #{linkedMissionId.slice(0, 8)}
+                                    </span>
+                                  )}
+                                  {approvedAt && (
+                                    <span>{formatDateTime(approvedAt)}</span>
+                                  )}
+                                </div>
+                              </div>
+
+                              <div className="decision-card-title">
+                                {decision.action_title}
+                              </div>
+
+                              {isCompleted && linkedMission?.stdout_log && (
+                                <div className="decision-card-log">
+                                  <strong>Resultado:</strong>{' '}
+                                  {linkedMission.stdout_log}
+                                </div>
+                              )}
+
+                              {isFailed && (
+                                <div className="decision-card-log is-error">
+                                  <strong>Erro:</strong>{' '}
+                                  {linkedMission?.error_reason ||
+                                    linkedMission?.stderr_log ||
+                                    'Falha registrada na missão.'}
+                                </div>
+                              )}
+
+                              {isFailed && (
+                                <div className="decision-card-footer">
+                                  <button
+                                    type="button"
+                                    className="btn btn-sm btn-exec"
+                                    disabled={Boolean(dispatchingMissionMsgId)}
+                                    onClick={() =>
+                                      handleOpenApprovalModal(msg, decision)
+                                    }
+                                  >
+                                    Reenviar para Antigravity
+                                  </button>
+                                </div>
+                              )}
+                            </div>
+                          );
+                        }
+
+                        if (decision.requires_approval) {
+                          return (
+                            <div className="decision-card decision-card-pending">
+                              <div className="decision-card-header">
+                                <span className="decision-badge decision-badge-pending">
+                                  ⏳ Aguardando sua Aprovação
+                                </span>
+                              </div>
+
+                              <div className="decision-card-title">
+                                {decision.action_title}
+                              </div>
+
+                              {decision.scope_items.length > 0 && (
+                                <div className="decision-card-scope">
+                                  <div className="decision-card-scope-label">
+                                    O que será feito:
+                                  </div>
+                                  <ul>
+                                    {decision.scope_items.map((item, idx) => (
+                                      <li key={idx}>{item}</li>
+                                    ))}
+                                  </ul>
+                                </div>
+                              )}
+
+                              {decision.manual_user_step && (
+                                <div className="decision-card-manual">
+                                  <strong>👤 Sua ação manual:</strong>{' '}
+                                  {decision.manual_user_step}
+                                </div>
+                              )}
+
+                              <div className="decision-card-footer">
+                                <button
+                                  type="button"
+                                  className="btn btn-approve-implement"
+                                  disabled={Boolean(dispatchingMissionMsgId)}
+                                  onClick={() =>
+                                    handleOpenApprovalModal(msg, decision)
+                                  }
+                                >
+                                  {dispatchingMissionMsgId === msg.id ? (
+                                    <>
+                                      <Loader2 size={14} className="spin" />
+                                      Enviando...
+                                    </>
+                                  ) : (
+                                    <>✅ Aprovar e Mandar Implementar</>
+                                  )}
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        }
+
+                        return (
+                          <div className="decision-card decision-card-info">
+                            <div className="decision-card-header">
+                              <span className="decision-badge decision-badge-info">
+                                ℹ️ Demanda Estratégica / Sem Alteração de Código
+                              </span>
+                            </div>
+
+                            {decision.manual_user_step && (
+                              <div className="decision-card-manual">
+                                <strong>👤 Sua ação agora:</strong>{' '}
+                                {decision.manual_user_step}
+                              </div>
+                            )}
+
+                            <details className="tech-actions-details">
+                              <summary>
+                                Ações Técnicas (Forçar Execução no Antigravity)
+                              </summary>
+                              <div className="thread-message-actions">
+                                <button
+                                  type="button"
+                                  className="btn btn-sm btn-exec"
+                                  disabled={Boolean(dispatchingMissionMsgId)}
+                                  onClick={() =>
+                                    handleOpenApprovalModal(msg, {
+                                      ...decision,
+                                      requires_approval: true,
+                                    })
+                                  }
+                                >
+                                  ⚡ Aprovar e Mandar Implementar
+                                </button>
+                              </div>
+                            </details>
+                          </div>
+                        );
+                      };
 
                       return (
                         <div
@@ -1241,18 +1728,10 @@ export function BoardroomTab({ agents, onMissionCreated }: BoardroomTabProps) {
                           </div>
 
                           <div className="thread-message-content">
-                            {msg.content}
+                            {displayContent}
                           </div>
 
-                          {msg.role === 'assistant' &&
-                            (showDirectIdeActions ? (
-                              renderIdeActionButtons()
-                            ) : (
-                              <details className="tech-actions-details">
-                                <summary>Ações Técnicas</summary>
-                                {renderIdeActionButtons()}
-                              </details>
-                            ))}
+                          {msg.role === 'assistant' && renderDecisionCard()}
                         </div>
                       );
                     })}
@@ -1395,6 +1874,110 @@ export function BoardroomTab({ agents, onMissionCreated }: BoardroomTabProps) {
           )}
         </section>
       </div>
+      )}
+
+      {/* Modal de Confirmação de Aprovação Explícita */}
+      {confirmApprovalModal && (
+        <div className="modal-backdrop">
+          <div className="modal-card">
+            <div className="modal-header">
+              <h3>
+                <ShieldCheck size={16} />
+                Confirmar Implementação no Antigravity
+              </h3>
+              <button
+                type="button"
+                className="btn btn-sm btn-ghost"
+                disabled={Boolean(dispatchingMissionMsgId)}
+                onClick={() => setConfirmApprovalModal(null)}
+              >
+                <X size={15} />
+              </button>
+            </div>
+            <div className="modal-body">
+              <div className="approval-modal-row">
+                <span className="modal-field-label">Título da Ação:</span>
+                <div className="approval-modal-value">
+                  {confirmApprovalModal.decision.action_title}
+                </div>
+              </div>
+
+              <div className="modal-grid-2">
+                <div className="approval-modal-row">
+                  <span className="modal-field-label">Projeto Destino:</span>
+                  <div className="approval-modal-value">
+                    {confirmApprovalModal.targetProjLabel}{' '}
+                    <span className="thread-project-tag">
+                      {confirmApprovalModal.targetAgentId}
+                    </span>
+                  </div>
+                </div>
+                <div className="approval-modal-row">
+                  <span className="modal-field-label">Especialista:</span>
+                  <div className="approval-modal-value">
+                    {confirmApprovalModal.specialistName}
+                  </div>
+                </div>
+              </div>
+
+              {confirmApprovalModal.decision.scope_items.length > 0 && (
+                <div className="approval-modal-row">
+                  <span className="modal-field-label">
+                    Itens do Escopo (O que será feito):
+                  </span>
+                  <ul className="approval-modal-scope-list">
+                    {confirmApprovalModal.decision.scope_items.map(
+                      (item, idx) => (
+                        <li key={idx}>{item}</li>
+                      )
+                    )}
+                  </ul>
+                </div>
+              )}
+
+              {confirmApprovalModal.decision.manual_user_step && (
+                <div className="approval-modal-manual">
+                  <strong>👤 Ação manual sua fora do código:</strong>{' '}
+                  {confirmApprovalModal.decision.manual_user_step}
+                </div>
+              )}
+            </div>
+            <div className="modal-footer">
+              <button
+                type="button"
+                className="btn btn-ghost"
+                disabled={Boolean(dispatchingMissionMsgId)}
+                onClick={() => setConfirmApprovalModal(null)}
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                className="btn btn-approve-implement"
+                disabled={Boolean(dispatchingMissionMsgId)}
+                onClick={() =>
+                  void handleDispatchToIde(
+                    confirmApprovalModal.msg,
+                    confirmApprovalModal.decision
+                  )
+                }
+              >
+                {dispatchingMissionMsgId === confirmApprovalModal.msg.id ? (
+                  <>
+                    <Loader2 size={14} className="spin" />
+                    Compilando & Executando...
+                  </>
+                ) : (
+                  <>
+                    <Rocket size={14} />
+                    Confirmar e Executar no Antigravity
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Modal de Configuração de Modelos Gemini (hq_system_config) */}
       {showModelsModal && (
