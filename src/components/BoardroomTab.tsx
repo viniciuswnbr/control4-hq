@@ -1,370 +1,274 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
-  Building2,
+  Bot,
   Check,
   ChevronDown,
   ChevronRight,
   Clock,
   Cpu,
   Edit3,
-  History,
+  FileCode2,
+  FolderGit2,
   Loader2,
-  Megaphone,
-  Palette,
-  PenTool,
+  MessageSquare,
   RefreshCw,
   Rocket,
   Save,
+  Send,
+  Settings,
   Sparkles,
   Trash2,
-  TrendingUp,
-  Users,
-  Workflow,
   X,
 } from 'lucide-react';
+import { BOARDROOM_PROJECTS } from '../data/departments';
+import { getModelChains, updateModelChains } from '../lib/modelRegistry';
 import {
-  BOARDROOM_PROJECTS,
-  EXECUTIVE_DEPARTMENTS,
-  getDepartmentById,
-  type DepartmentConfig,
-} from '../data/departments';
-import {
-  runBoardroomPeerReview,
-  runBoardroomPropose,
-} from '../lib/boardroomAi';
+  dispatchToOrchestrator,
+  loadSpecialists,
+  saveSpecialistSystemMd,
+  sendMessageInThread,
+} from '../lib/orchestratorAi';
 import { supabase } from '../lib/supabase';
 import type {
   Agent,
-  BoardroomSession,
-  DepartmentId,
+  AgentMessage,
+  AgentThread,
   Mission,
-  PeerReviewItem,
+  ModelChainsConfig,
   ProjectContext,
+  Specialist,
 } from '../types/hq';
-
-function formatContextDate(isoDate: string): string {
-  const date = new Date(isoDate);
-  if (Number.isNaN(date.getTime())) return '--/-- --:--';
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${pad(date.getDate())}/${pad(date.getMonth() + 1)} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
-}
 
 interface BoardroomTabProps {
   agents: Agent[];
   onMissionCreated?: () => void;
 }
 
-function DepartmentIcon({
-  iconName,
-  size = 18,
-}: {
-  iconName: DepartmentConfig['iconName'];
-  size?: number;
-}) {
-  switch (iconName) {
-    case 'TrendingUp':
-      return <TrendingUp size={size} />;
-    case 'Cpu':
-      return <Cpu size={size} />;
-    case 'Palette':
-      return <Palette size={size} />;
-    case 'Megaphone':
-      return <Megaphone size={size} />;
-    case 'PenTool':
-      return <PenTool size={size} />;
-    case 'Workflow':
-      return <Workflow size={size} />;
-  }
+function formatDateTime(isoDate?: string | null): string {
+  if (!isoDate) return '--/-- --:--';
+  const date = new Date(isoDate);
+  if (Number.isNaN(date.getTime())) return '--/-- --:--';
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${pad(date.getDate())}/${pad(date.getMonth() + 1)} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
-function compileFinalSpec(
-  projectId: string,
-  leadDept: DepartmentConfig,
-  focusContext: string,
-  proposalText: string,
-  reviews: PeerReviewItem[]
-): string {
-  const lines: string[] = [
-    `# Especificação Executiva Aprovada — ${projectId}`,
-    `**Diretoria Líder:** ${leadDept.name} (${leadDept.roleTitle})`,
-  ];
-
-  if (focusContext.trim()) {
-    lines.push(`**Direcionamento:** ${focusContext.trim()}`);
-  }
-
-  lines.push('', '## Proposta Principal (Validada)', proposalText.trim());
-
-  if (reviews.length > 0) {
-    lines.push('', '## Pareceres Cruzados Incorporados');
-    for (const review of reviews) {
-      const dept = getDepartmentById(review.department);
-      lines.push('', `### ${dept.name}`, review.content.trim());
-    }
-  }
-
-  return lines.join('\n');
-}
-
-function findMissionForSession(
-  session: BoardroomSession,
-  missions: Mission[]
-): Mission | null {
-  const specText = (session.final_spec || session.proposal_text || '').trim();
-  const snippet = specText.slice(0, 140);
-
-  if (snippet) {
-    const exactOrSnippetMatch = missions.find((m) => {
-      const gen = (m.generated_spec || '').trim();
-      const raw = (m.raw_idea || '').trim();
-      return (
-        (gen && (gen === specText || gen.includes(snippet))) ||
-        (raw && raw.includes(snippet))
-      );
-    });
-    if (exactOrSnippetMatch) return exactOrSnippetMatch;
-  }
-
-  const dept = getDepartmentById(session.lead_department);
-  const sessionTime = new Date(
-    session.updated_at || session.created_at
-  ).getTime();
-
-  return (
-    missions.find((m) => {
-      if (!m.raw_idea?.includes(`[Boardroom • ${dept.shortName}]`)) {
-        return false;
-      }
-      const missionTime = new Date(m.created_at).getTime();
-      return Math.abs(missionTime - sessionTime) < 5 * 60 * 1000;
-    }) || null
-  );
-}
-
-function getMissionStatusMeta(mission: Mission | null): {
+function getMissionStatusMeta(mission: Mission): {
   label: string;
   className: string;
 } {
-  if (!mission) {
-    return { label: 'Disparada', className: 'exec-badge-unknown' };
-  }
   switch (mission.status) {
     case 'COMPLETED':
-      return { label: 'Executada', className: 'exec-badge-completed' };
-    case 'VALIDATING':
-      return { label: 'Validando QA', className: 'exec-badge-validating' };
-    case 'IN_IDE':
-      return { label: 'Na IDE (Copilot)', className: 'exec-badge-in-ide' };
-    case 'RUNNING':
-      return { label: 'Executando', className: 'exec-badge-running' };
-    case 'CLAIMED':
-      return { label: 'Capturada (Bridge)', className: 'exec-badge-claimed' };
-    case 'PENDING':
-    case 'DRAFTING':
-      return { label: 'Na fila (Bridge)', className: 'exec-badge-pending' };
+      return { label: 'Concluída', className: 'mission-pill-success' };
     case 'FAILED':
-      return {
-        label: mission.error_reason ? `Falhou: ${mission.error_reason.slice(0, 40)}` : 'Falhou',
-        className: 'exec-badge-failed',
-      };
-    case 'BACKLOG':
-      return { label: 'Backlog', className: 'exec-badge-unknown' };
+      return { label: 'Falhou', className: 'mission-pill-error' };
+    case 'IN_IDE':
+    case 'VALIDATING':
+    case 'RUNNING':
+    case 'CLAIMED':
+      return { label: mission.status, className: 'mission-pill-running' };
+    default:
+      return { label: 'PENDING', className: 'mission-pill-pending' };
   }
 }
 
 export function BoardroomTab({ agents, onMissionCreated }: BoardroomTabProps) {
-  const [selectedProjectId, setSelectedProjectId] = useState<string>(
-    BOARDROOM_PROJECTS[0].id
-  );
-  const [focusContext, setFocusContext] = useState<string>('');
+  // Specialists & Threads
+  const [specialists, setSpecialists] = useState<Specialist[]>([]);
+  const [threads, setThreads] = useState<AgentThread[]>([]);
+  const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
+  const [messagesByThread, setMessagesByThread] = useState<
+    Record<string, AgentMessage[]>
+  >({});
+  const [filterSlug, setFilterSlug] = useState<string>('all');
 
-  const [activeSession, setActiveSession] = useState<BoardroomSession | null>(
-    null
-  );
-  const [proposalDraft, setProposalDraft] = useState<string>('');
-  const [peerReviews, setPeerReviews] = useState<PeerReviewItem[]>([]);
-  const [selectedReviewDepts, setSelectedReviewDepts] = useState<
-    DepartmentId[]
-  >([]);
+  // Orchestrator top bar state
+  const [userInput, setUserInput] = useState('');
+  const [selectedProjectId, setSelectedProjectId] = useState<string>('ct4');
+  const [includeRepoContext, setIncludeRepoContext] = useState<boolean>(true);
+  const [dispatching, setDispatching] = useState<boolean>(false);
+  const [orchestratorReasoning, setOrchestratorReasoning] = useState<
+    string | null
+  >(null);
 
-  const [approvedHistory, setApprovedHistory] = useState<BoardroomSession[]>(
-    []
-  );
-  const [projectMissions, setProjectMissions] = useState<Mission[]>([]);
-  const [confirmingMissionId, setConfirmingMissionId] = useState<string | null>(
-    null
-  );
-  const [historyOpen, setHistoryOpen] = useState<boolean>(false);
-  const [expandedHistoryId, setExpandedHistoryId] = useState<string | null>(
-    null
-  );
+  // Thread chat input state
+  const [followUpInput, setFollowUpInput] = useState('');
+  const [sendingFollowUp, setSendingFollowUp] = useState(false);
+  const [summaryExpanded, setSummaryExpanded] = useState(true);
 
-  // Inline edit state for individual peer reviews
-  const [editingReviewId, setEditingReviewId] = useState<string | null>(null);
-  const [editingReviewText, setEditingReviewText] = useState<string>('');
-
-  // Loading & feedback states
-  const [loadingSession, setLoadingSession] = useState<boolean>(false);
-  const [generatingDept, setGeneratingDept] = useState<DepartmentId | null>(
-    null
-  );
-  const [savingProposal, setSavingProposal] = useState<boolean>(false);
-  const [generatingReviews, setGeneratingReviews] = useState<boolean>(false);
-  const [approvingMission, setApprovingMission] = useState<boolean>(false);
-  const [discardingDraft, setDiscardingDraft] = useState<boolean>(false);
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [statusFeedback, setStatusFeedback] = useState<string | null>(null);
-
-  // Repomix real code context state
+  // Repomix & Missions compatibility state
   const [projectContext, setProjectContext] = useState<ProjectContext | null>(
     null
   );
   const [loadingContext, setLoadingContext] = useState<boolean>(false);
   const [syncingRepomix, setSyncingRepomix] = useState<boolean>(false);
+  const [projectMissions, setProjectMissions] = useState<Mission[]>([]);
+  const [dispatchingMissionMsgId, setDispatchingMissionMsgId] = useState<
+    string | null
+  >(null);
 
-  const selectedProject = useMemo(
-    () =>
-      BOARDROOM_PROJECTS.find((p) => p.id === selectedProjectId) ||
-      BOARDROOM_PROJECTS[0],
-    [selectedProjectId]
+  // Feedback
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [statusFeedback, setStatusFeedback] = useState<string | null>(null);
+
+  // Model Chains Modal
+  const [showModelsModal, setShowModelsModal] = useState(false);
+  const [orchestratorModelsText, setOrchestratorModelsText] = useState('');
+  const [specialistModelsText, setSpecialistModelsText] = useState('');
+  const [savingModels, setSavingModels] = useState(false);
+
+  // Specialist .md Editor Modal
+  const [editingSpecialist, setEditingSpecialist] = useState<Specialist | null>(
+    null
   );
+  const [savingSpecialist, setSavingSpecialist] = useState(false);
 
-  const projectSummary = useMemo(() => {
-    const matchedAgent = agents.find((a) => a.id === selectedProject.agentId);
-    if (!matchedAgent) {
-      return selectedProject.defaultSummary;
-    }
-    const parts = [
-      `Nome: ${matchedAgent.project_name} (${matchedAgent.room})`,
-      `Stack: ${matchedAgent.stack || 'Não especificada'}`,
-      `Contexto: ${matchedAgent.agent_context || selectedProject.defaultSummary}`,
-    ];
-    if (matchedAgent.url) {
-      parts.push(`URL: ${matchedAgent.url}`);
-    }
-    return parts.join(' | ');
-  }, [agents, selectedProject]);
-
-  const remainingDepartments = useMemo(() => {
-    if (!activeSession) return [];
-    return EXECUTIVE_DEPARTMENTS.filter(
-      (dept) => dept.id !== activeSession.lead_department
+  const selectedProject = useMemo(() => {
+    if (!selectedProjectId) return null;
+    return (
+      BOARDROOM_PROJECTS.find((p) => p.id === selectedProjectId) ||
+      BOARDROOM_PROJECTS[0]
     );
-  }, [activeSession]);
-
-  const hasUnsavedProposalChanges = useMemo(() => {
-    if (!activeSession) return false;
-    return proposalDraft !== activeSession.proposal_text;
-  }, [activeSession, proposalDraft]);
-
-  const loadBoardroomData = useCallback(async () => {
-    setLoadingSession(true);
-    setErrorMessage(null);
-
-    const [draftRes, approvedRes, missionsRes] = await Promise.all([
-      supabase
-        .from('hq_boardroom_sessions')
-        .select('*')
-        .eq('project_id', selectedProjectId)
-        .eq('status', 'draft')
-        .order('created_at', { ascending: false })
-        .limit(1),
-      supabase
-        .from('hq_boardroom_sessions')
-        .select('*')
-        .eq('project_id', selectedProjectId)
-        .eq('status', 'approved')
-        .order('updated_at', { ascending: false })
-        .limit(15),
-      supabase
-        .from('missions')
-        .select('*')
-        .eq('agent_id', selectedProject.agentId)
-        .order('created_at', { ascending: false })
-        .limit(30),
-    ]);
-
-    if (draftRes.error) {
-      setErrorMessage(
-        `Erro ao carregar sessão do Conselho: ${draftRes.error.message}`
-      );
-      setActiveSession(null);
-      setProposalDraft('');
-      setPeerReviews([]);
-    } else {
-      const draft = (draftRes.data?.[0] as BoardroomSession | undefined) || null;
-      setActiveSession(draft);
-      setProposalDraft(draft?.proposal_text || '');
-      setPeerReviews(Array.isArray(draft?.peer_reviews) ? draft.peer_reviews : []);
-      if (draft?.focus_context) {
-        setFocusContext(draft.focus_context);
-      }
-      if (draft) {
-        const others = EXECUTIVE_DEPARTMENTS.filter(
-          (d) => d.id !== draft.lead_department
-        ).map((d) => d.id);
-        setSelectedReviewDepts(others);
-      } else {
-        setSelectedReviewDepts([]);
-      }
-    }
-
-    if (!approvedRes.error && approvedRes.data) {
-      setApprovedHistory(approvedRes.data as BoardroomSession[]);
-    }
-
-    if (!missionsRes.error && missionsRes.data) {
-      setProjectMissions(missionsRes.data as Mission[]);
-    }
-
-    setLoadingSession(false);
-  }, [selectedProject.agentId, selectedProjectId]);
-
-  const loadProjectContext = useCallback(async (): Promise<ProjectContext | null> => {
-    setLoadingContext(true);
-    const { data, error } = await supabase
-      .from('hq_project_contexts')
-      .select('project_id, repo_summary, token_count, updated_at')
-      .eq('project_id', selectedProjectId)
-      .maybeSingle();
-
-    setLoadingContext(false);
-    if (!error && data) {
-      const ctx = data as ProjectContext;
-      setProjectContext(ctx);
-      return ctx;
-    }
-    setProjectContext(null);
-    return null;
   }, [selectedProjectId]);
 
+  const resolvedAgentId = useMemo(() => {
+    if (!selectedProject) return 'control4-sistemas';
+    const matched = agents.find(
+      (a) =>
+        a.id === selectedProject.agentId ||
+        a.project_name.toLowerCase() === selectedProject.label.toLowerCase()
+    );
+    return matched?.id || selectedProject.agentId;
+  }, [agents, selectedProject]);
+
+  const specialistBySlug = useMemo(() => {
+    const map = new Map<string, Specialist>();
+    for (const s of specialists) {
+      map.set(s.slug, s);
+    }
+    return map;
+  }, [specialists]);
+
+  const activeThread = useMemo(
+    () => threads.find((t) => t.id === activeThreadId) || null,
+    [threads, activeThreadId]
+  );
+
+  const activeMessages = useMemo(
+    () => (activeThreadId ? messagesByThread[activeThreadId] || [] : []),
+    [activeThreadId, messagesByThread]
+  );
+
+  const batchSiblingThreads = useMemo(() => {
+    if (!activeThread?.parent_batch_id) return [];
+    return threads.filter(
+      (t) => t.parent_batch_id === activeThread.parent_batch_id
+    );
+  }, [threads, activeThread]);
+
+  const filteredThreads = useMemo(() => {
+    if (filterSlug === 'all') return threads;
+    return threads.filter((t) => t.specialist_slug === filterSlug);
+  }, [threads, filterSlug]);
+
+  const loadWorkspaceData = useCallback(async () => {
+    const [loadedSpecs, threadsRes] = await Promise.all([
+      loadSpecialists(),
+      supabase
+        .from('hq_agent_threads')
+        .select('*')
+        .order('updated_at', { ascending: false })
+        .limit(80),
+    ]);
+
+    setSpecialists(loadedSpecs);
+
+    if (!threadsRes.error && Array.isArray(threadsRes.data)) {
+      const list = threadsRes.data as AgentThread[];
+      setThreads(list);
+      setActiveThreadId((prev) => prev || list[0]?.id || null);
+    }
+  }, []);
+
+  const loadThreadMessages = useCallback(async (threadId: string) => {
+    const { data, error } = await supabase
+      .from('hq_agent_messages')
+      .select('*')
+      .eq('thread_id', threadId)
+      .order('created_at', { ascending: true });
+
+    if (!error && Array.isArray(data)) {
+      setMessagesByThread((prev) => ({
+        ...prev,
+        [threadId]: data as AgentMessage[],
+      }));
+    }
+  }, []);
+
+  const loadProjectContext =
+    useCallback(async (): Promise<ProjectContext | null> => {
+      if (!selectedProjectId) {
+        setProjectContext(null);
+        return null;
+      }
+      setLoadingContext(true);
+      const { data, error } = await supabase
+        .from('hq_project_contexts')
+        .select('project_id, repo_summary, token_count, updated_at')
+        .eq('project_id', selectedProjectId)
+        .maybeSingle();
+
+      setLoadingContext(false);
+      if (!error && data) {
+        const ctx = data as ProjectContext;
+        setProjectContext(ctx);
+        return ctx;
+      }
+      setProjectContext(null);
+      return null;
+    }, [selectedProjectId]);
+
+  const loadProjectMissions = useCallback(async () => {
+    const { data, error } = await supabase
+      .from('missions')
+      .select('*')
+      .eq('agent_id', resolvedAgentId)
+      .order('created_at', { ascending: false })
+      .limit(15);
+
+    if (!error && Array.isArray(data)) {
+      setProjectMissions(data as Mission[]);
+    }
+  }, [resolvedAgentId]);
+
   useEffect(() => {
-    void loadBoardroomData();
+    void loadWorkspaceData();
+  }, [loadWorkspaceData]);
+
+  useEffect(() => {
+    if (activeThreadId && !messagesByThread[activeThreadId]) {
+      void loadThreadMessages(activeThreadId);
+    }
+  }, [activeThreadId, messagesByThread, loadThreadMessages]);
+
+  useEffect(() => {
     void loadProjectContext();
-  }, [loadBoardroomData, loadProjectContext]);
+    void loadProjectMissions();
+  }, [loadProjectContext, loadProjectMissions]);
 
   useEffect(() => {
     const channel = supabase
-      .channel(`boardroom-missions-${selectedProject.agentId}`)
+      .channel(`boardroom-missions-${resolvedAgentId}`)
       .on(
         'postgres_changes',
         {
           event: '*',
           schema: 'public',
           table: 'missions',
-          filter: `agent_id=eq.${selectedProject.agentId}`,
+          filter: `agent_id=eq.${resolvedAgentId}`,
         },
-        async () => {
-          const { data } = await supabase
-            .from('missions')
-            .select('*')
-            .eq('agent_id', selectedProject.agentId)
-            .order('created_at', { ascending: false })
-            .limit(30);
-          if (data) {
-            setProjectMissions(data as Mission[]);
-          }
+        () => {
+          void loadProjectMissions();
         }
       )
       .subscribe();
@@ -372,20 +276,10 @@ export function BoardroomTab({ agents, onMissionCreated }: BoardroomTabProps) {
     return () => {
       void supabase.removeChannel(channel);
     };
-  }, [selectedProject.agentId]);
-
-  const fetchFreshRepoSummary = async (): Promise<string | null> => {
-    const { data } = await supabase
-      .from('hq_project_contexts')
-      .select('repo_summary')
-      .eq('project_id', selectedProjectId)
-      .maybeSingle();
-    const fresh = (data as { repo_summary?: string } | null)?.repo_summary;
-    return fresh || projectContext?.repo_summary || null;
-  };
+  }, [resolvedAgentId, loadProjectMissions]);
 
   const handleSyncRepomix = async () => {
-    if (syncingRepomix) return;
+    if (syncingRepomix || !selectedProjectId) return;
     setErrorMessage(null);
     setStatusFeedback(null);
     setSyncingRepomix(true);
@@ -393,7 +287,7 @@ export function BoardroomTab({ agents, onMissionCreated }: BoardroomTabProps) {
     const previousUpdatedAt = projectContext?.updated_at || null;
 
     const { error } = await supabase.from('missions').insert({
-      agent_id: selectedProject.agentId,
+      agent_id: resolvedAgentId,
       task_type: 'FEATURE',
       raw_idea: `[SYNC_REPOMIX] ${selectedProjectId}`,
       status: 'PENDING',
@@ -428,1024 +322,883 @@ export function BoardroomTab({ agents, onMissionCreated }: BoardroomTabProps) {
     }, 3000);
   };
 
-  const handleSummonDepartment = async (deptId: DepartmentId) => {
+  const handleDispatchOrchestrator = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (dispatching || !userInput.trim()) return;
+
+    setDispatching(true);
     setErrorMessage(null);
     setStatusFeedback(null);
-    setGeneratingDept(deptId);
 
     try {
-      const repoSummary = await fetchFreshRepoSummary();
-      const { text: proposal, model: usedModel } = await runBoardroomPropose({
-        projectId: selectedProjectId,
-        department: deptId,
-        focusContext,
-        projectSummary,
-        repoSummary,
+      const result = await dispatchToOrchestrator({
+        userInput,
+        projectId: selectedProjectId || null,
+        includeRepoContext: includeRepoContext && Boolean(selectedProjectId),
       });
 
-      const now = new Date().toISOString();
-
-      if (activeSession) {
-        const { data, error } = await supabase
-          .from('hq_boardroom_sessions')
-          .update({
-            lead_department: deptId,
-            focus_context: focusContext.trim() || null,
-            proposal_text: proposal,
-            peer_reviews: [],
-            updated_at: now,
-          })
-          .eq('id', activeSession.id)
-          .select()
-          .single();
-
-        if (error) throw new Error(error.message);
-        const updated = data as BoardroomSession;
-        setActiveSession(updated);
-        setProposalDraft(updated.proposal_text);
-        setPeerReviews([]);
-      } else {
-        const { data, error } = await supabase
-          .from('hq_boardroom_sessions')
-          .insert({
-            project_id: selectedProjectId,
-            lead_department: deptId,
-            focus_context: focusContext.trim() || null,
-            proposal_text: proposal,
-            peer_reviews: [],
-            status: 'draft',
-            updated_at: now,
-          })
-          .select()
-          .single();
-
-        if (error) throw new Error(error.message);
-        const created = data as BoardroomSession;
-        setActiveSession(created);
-        setProposalDraft(created.proposal_text);
-        setPeerReviews([]);
+      if (result.createdSpecialist) {
+        setSpecialists((prev) => {
+          const exists = prev.some(
+            (s) => s.slug === result.createdSpecialist?.slug
+          );
+          if (exists) return prev;
+          return [...prev, result.createdSpecialist!];
+        });
       }
 
-      const others = EXECUTIVE_DEPARTMENTS.filter((d) => d.id !== deptId).map(
-        (d) => d.id
-      );
-      setSelectedReviewDepts(others);
-      setStatusFeedback(
-        `Proposta de ${getDepartmentById(deptId).name} gerada e salva como rascunho. • Gerado via ${usedModel}`
-      );
-    } catch (err) {
-      setErrorMessage(
-        err instanceof Error
-          ? err.message
-          : 'Falha ao gerar proposta do departamento.'
-      );
-    } finally {
-      setGeneratingDept(null);
-    }
-  };
-
-  const handleSaveProposalEdits = async (): Promise<boolean> => {
-    if (!activeSession) return false;
-    setSavingProposal(true);
-    setErrorMessage(null);
-
-    const now = new Date().toISOString();
-    const { data, error } = await supabase
-      .from('hq_boardroom_sessions')
-      .update({
-        proposal_text: proposalDraft,
-        focus_context: focusContext.trim() || null,
-        updated_at: now,
-      })
-      .eq('id', activeSession.id)
-      .select()
-      .single();
-
-    setSavingProposal(false);
-
-    if (error) {
-      setErrorMessage(`Erro ao salvar ajustes: ${error.message}`);
-      return false;
-    }
-
-    setActiveSession(data as BoardroomSession);
-    setStatusFeedback('Ajustes do dossiê salvos no Supabase.');
-    return true;
-  };
-
-  const toggleReviewDepartment = (deptId: DepartmentId) => {
-    setSelectedReviewDepts((prev) =>
-      prev.includes(deptId)
-        ? prev.filter((id) => id !== deptId)
-        : [...prev, deptId]
-    );
-  };
-
-  const handleRequestPeerReviews = async () => {
-    if (!activeSession) return;
-    if (selectedReviewDepts.length === 0) {
-      setErrorMessage(
-        'Selecione pelo menos uma área para emitir parecer cruzado.'
-      );
-      return;
-    }
-
-    setErrorMessage(null);
-    setStatusFeedback(null);
-    setGeneratingReviews(true);
-
-    try {
-      if (hasUnsavedProposalChanges) {
-        const saved = await handleSaveProposalEdits();
-        if (!saved) {
-          setGeneratingReviews(false);
-          return;
-        }
-      }
-
-      const repoSummary = await fetchFreshRepoSummary();
-      const results = await runBoardroomPeerReview({
-        projectId: selectedProjectId,
-        leadDepartment: activeSession.lead_department,
-        currentProposal: proposalDraft,
-        reviewingDepartments: selectedReviewDepts,
-        projectSummary,
-        repoSummary,
-      });
-
-      const now = new Date().toISOString();
-      const newReviewItems: PeerReviewItem[] = results.map((res) => ({
-        id: `${res.department}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-        department: res.department,
-        content: res.content,
-        created_at: now,
+      setThreads((prev) => [...result.threads, ...prev]);
+      setMessagesByThread((prev) => ({
+        ...prev,
+        ...result.messagesByThreadId,
       }));
+      setActiveThreadId(result.threads[0]?.id || null);
+      setFilterSlug('all');
+      setOrchestratorReasoning(result.plan.reasoning || null);
+      setUserInput('');
 
-      // Replace existing reviews for the re-requested departments while keeping untouched ones
-      const mergedReviews = [
-        ...peerReviews.filter(
-          (existing) => !selectedReviewDepts.includes(existing.department)
-        ),
-        ...newReviewItems,
-      ];
-
-      const { data, error } = await supabase
-        .from('hq_boardroom_sessions')
-        .update({
-          peer_reviews: mergedReviews,
-          updated_at: now,
-        })
-        .eq('id', activeSession.id)
-        .select()
-        .single();
-
-      if (error) throw new Error(error.message);
-
-      setActiveSession(data as BoardroomSession);
-      setPeerReviews(mergedReviews);
-      const usedModels = Array.from(new Set(results.map((r) => r.model))).join(
-        ', '
-      );
+      const createdInfo = result.createdSpecialist
+        ? ` • Novo especialista criado: ${result.createdSpecialist.name}`
+        : '';
       setStatusFeedback(
-        `${newReviewItems.length} parecer(es) cruzado(s) gerado(s) com sucesso. • Gerado via ${usedModels}`
+        `Orquestrador executou ${result.threads.length} ${
+          result.threads.length > 1 ? 'janelas em paralelo' : 'janela'
+        }${createdInfo}.`
       );
     } catch (err) {
       setErrorMessage(
         err instanceof Error
           ? err.message
-          : 'Erro ao solicitar pareceres das outras áreas.'
+          : 'Erro ao executar o Orquestrador Multi-Agente.'
       );
     } finally {
-      setGeneratingReviews(false);
+      setDispatching(false);
     }
   };
 
-  const persistPeerReviews = async (updatedReviews: PeerReviewItem[]) => {
-    if (!activeSession) return;
-    const now = new Date().toISOString();
-    const { data, error } = await supabase
-      .from('hq_boardroom_sessions')
-      .update({
-        peer_reviews: updatedReviews,
-        updated_at: now,
-      })
-      .eq('id', activeSession.id)
-      .select()
-      .single();
+  const handleSendFollowUp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeThread || sendingFollowUp || !followUpInput.trim()) return;
 
-    if (error) {
-      setErrorMessage(`Erro ao atualizar pareceres: ${error.message}`);
-      return;
-    }
-
-    setActiveSession(data as BoardroomSession);
-    setPeerReviews(updatedReviews);
-  };
-
-  const handleStartEditReview = (review: PeerReviewItem) => {
-    setEditingReviewId(review.id);
-    setEditingReviewText(review.content);
-  };
-
-  const handleSaveEditReview = async (reviewId: string) => {
-    const updated = peerReviews.map((item) =>
-      item.id === reviewId ? { ...item, content: editingReviewText } : item
-    );
-    await persistPeerReviews(updated);
-    setEditingReviewId(null);
-    setEditingReviewText('');
-    setStatusFeedback('Parecer atualizado.');
-  };
-
-  const handleDeleteReview = async (reviewId: string) => {
-    const updated = peerReviews.filter((item) => item.id !== reviewId);
-    await persistPeerReviews(updated);
-    setStatusFeedback('Parecer removido da pauta.');
-  };
-
-  const handleApproveAndDispatch = async () => {
-    if (!activeSession) return;
-    if (!proposalDraft.trim()) {
-      setErrorMessage('A proposta principal não pode estar vazia.');
-      return;
-    }
-
-    setApprovingMission(true);
+    setSendingFollowUp(true);
     setErrorMessage(null);
 
     try {
-      const leadDept = getDepartmentById(activeSession.lead_department);
-      const finalSpec = compileFinalSpec(
-        selectedProjectId,
-        leadDept,
-        focusContext,
-        proposalDraft,
-        peerReviews
+      const { userMsg, assistantMsg } = await sendMessageInThread({
+        threadId: activeThread.id,
+        userMessage: followUpInput,
+        includeRepoContext,
+      });
+
+      setMessagesByThread((prev) => ({
+        ...prev,
+        [activeThread.id]: [
+          ...(prev[activeThread.id] || []),
+          userMsg,
+          assistantMsg,
+        ],
+      }));
+      setFollowUpInput('');
+    } catch (err) {
+      setErrorMessage(
+        err instanceof Error
+          ? err.message
+          : 'Erro ao enviar mensagem para o especialista.'
       );
+    } finally {
+      setSendingFollowUp(false);
+    }
+  };
 
-      const missionTitle = `[Boardroom • ${leadDept.shortName}] ${
-        focusContext.trim()
-          ? focusContext.trim().slice(0, 120)
-          : `Decisão Executiva para ${selectedProjectId}`
-      }`;
+  const handleDispatchToIde = async (msg: AgentMessage) => {
+    if (!activeThread || dispatchingMissionMsgId) return;
+    setDispatchingMissionMsgId(msg.id);
+    setErrorMessage(null);
+    setStatusFeedback(null);
 
-      const { error: missionError } = await supabase.from('missions').insert({
-        agent_id: selectedProject.agentId,
+    try {
+      const targetProjId = activeThread.project_id || selectedProjectId || 'ct4';
+      const targetProj =
+        BOARDROOM_PROJECTS.find((p) => p.id === targetProjId) ||
+        BOARDROOM_PROJECTS[0];
+      const spec = specialistBySlug.get(activeThread.specialist_slug);
+
+      const finalSpec = [
+        `# Diretriz Multi-Agente — ${targetProj.label}`,
+        `**Especialista:** ${spec?.name || activeThread.specialist_slug}`,
+        `**Janela:** ${activeThread.title}`,
+        activeThread.consolidated_summary
+          ? `\n## Síntese Executiva do Orquestrador\n${activeThread.consolidated_summary}`
+          : '',
+        `\n## Entrega Técnica (${spec?.name || activeThread.specialist_slug})\n${msg.content}`,
+      ]
+        .filter(Boolean)
+        .join('\n');
+
+      const missionTitle = `[Boardroom • ${spec?.name || activeThread.specialist_slug}] ${activeThread.title.slice(0, 100)}`;
+
+      const { error } = await supabase.from('missions').insert({
+        agent_id: targetProj.agentId,
         task_type: 'FEATURE',
         raw_idea: `${missionTitle}\n\n${finalSpec}`,
         generated_spec: finalSpec,
         status: 'PENDING',
       });
 
-      if (missionError) {
-        throw new Error(
-          `Falha ao enviar missão para o Copilot: ${missionError.message}`
-        );
+      if (error) {
+        throw new Error(error.message);
       }
 
-      const now = new Date().toISOString();
-      const baseSessionUpdate = {
-        proposal_text: proposalDraft,
-        peer_reviews: peerReviews,
-        status: 'approved' as const,
-        updated_at: now,
-      };
-
-      let { error: sessionError } = await supabase
-        .from('hq_boardroom_sessions')
-        .update({
-          ...baseSessionUpdate,
-          final_spec: finalSpec,
-        })
-        .eq('id', activeSession.id);
-
-      // Fallback caso a coluna final_spec ainda não exista no schema do Supabase
-      if (sessionError?.message?.includes('final_spec')) {
-        const retryRes = await supabase
-          .from('hq_boardroom_sessions')
-          .update(baseSessionUpdate)
-          .eq('id', activeSession.id);
-        sessionError = retryRes.error;
-      }
-
-      if (sessionError) {
-        throw new Error(
-          `Missão enviada, mas houve erro ao aprovar sessão: ${sessionError.message}`
-        );
-      }
-
-      setActiveSession(null);
-      setProposalDraft('');
-      setPeerReviews([]);
-      setSelectedReviewDepts([]);
-      setFocusContext('');
       setStatusFeedback(
-        `Decisão aprovada e disparada para a fila PENDING do Copilot (${selectedProject.agentId}).`
+        `Missão despachada para IDE (${targetProj.agentId}) via missions/shev-bridge.py.`
       );
-
       onMissionCreated?.();
-      await loadBoardroomData();
+      void loadProjectMissions();
     } catch (err) {
       setErrorMessage(
         err instanceof Error
-          ? err.message
-          : 'Erro ao aprovar e disparar missão.'
+          ? `Falha ao despachar para IDE: ${err.message}`
+          : 'Falha ao despachar para IDE.'
       );
     } finally {
-      setApprovingMission(false);
+      setDispatchingMissionMsgId(null);
     }
   };
 
-  const handleConfirmMissionExecution = async (mission: Mission) => {
-    if (confirmingMissionId) return;
-    setConfirmingMissionId(mission.id);
-    setErrorMessage(null);
-
-    const completedAt = new Date().toISOString();
-    const { error: missionErr } = await supabase
-      .from('missions')
-      .update({
-        status: 'COMPLETED',
-        completed_at: completedAt,
-      })
-      .eq('id', mission.id);
-
-    if (missionErr) {
-      setConfirmingMissionId(null);
-      setErrorMessage(
-        `Erro ao confirmar execução da missão: ${missionErr.message}`
-      );
-      return;
-    }
-
-    await Promise.all([
-      supabase
-        .from('agents')
-        .update({
-          status: 'LOUNGE',
-          current_task_summary: 'Execução confirmada via Boardroom',
-        })
-        .eq('id', mission.agent_id),
-      supabase.from('execution_logs').insert({
-        agent_id: mission.agent_id,
-        source: 'BOARDROOM',
-        level: 'SUCCESS',
-        message: `Execução confirmada no Histórico do Boardroom${
-          mission.spec_filename ? ` (${mission.spec_filename})` : ''
-        }.`,
-      }),
-    ]);
-
-    setProjectMissions((prev) =>
-      prev.map((m) =>
-        m.id === mission.id
-          ? { ...m, status: 'COMPLETED', completed_at: completedAt }
-          : m
-      )
-    );
-    setConfirmingMissionId(null);
-    setStatusFeedback('Execução confirmada e registrada como concluída.');
-    onMissionCreated?.();
-  };
-
-  const handleDiscardDraft = async () => {
-    if (!activeSession) return;
-    setDiscardingDraft(true);
-    setErrorMessage(null);
-
+  const handleDeleteThread = async (threadId: string) => {
     const { error } = await supabase
-      .from('hq_boardroom_sessions')
+      .from('hq_agent_threads')
       .delete()
-      .eq('id', activeSession.id);
-
-    setDiscardingDraft(false);
+      .eq('id', threadId);
 
     if (error) {
-      setErrorMessage(`Erro ao descartar rascunho: ${error.message}`);
+      setErrorMessage(`Erro ao excluir janela: ${error.message}`);
       return;
     }
 
-    setActiveSession(null);
-    setProposalDraft('');
-    setPeerReviews([]);
-    setSelectedReviewDepts([]);
-    setStatusFeedback('Rascunho descartado. Mesa limpa para nova convocação.');
+    setThreads((prev) => {
+      const next = prev.filter((t) => t.id !== threadId);
+      if (activeThreadId === threadId) {
+        setActiveThreadId(next[0]?.id || null);
+      }
+      return next;
+    });
   };
 
-  const leadDeptConfig = activeSession
-    ? getDepartmentById(activeSession.lead_department)
+  const handleOpenModelsModal = async () => {
+    setShowModelsModal(true);
+    const chains = await getModelChains(true);
+    setOrchestratorModelsText(chains.orchestrator.join('\n'));
+    setSpecialistModelsText(chains.specialist.join('\n'));
+  };
+
+  const handleSaveModelChains = async () => {
+    setSavingModels(true);
+    setErrorMessage(null);
+    try {
+      const parseList = (text: string) =>
+        text
+          .split(/[\n,]+/)
+          .map((s) => s.trim())
+          .filter(Boolean);
+
+      const nextChains: ModelChainsConfig = {
+        orchestrator: parseList(orchestratorModelsText),
+        specialist: parseList(specialistModelsText),
+      };
+
+      await updateModelChains(nextChains);
+      setShowModelsModal(false);
+      setStatusFeedback(
+        'Modelos Gemini atualizados em hq_system_config (sem necessidade de deploy).'
+      );
+    } catch (err) {
+      setErrorMessage(
+        err instanceof Error ? err.message : 'Erro ao salvar modelos.'
+      );
+    } finally {
+      setSavingModels(false);
+    }
+  };
+
+  const handleSaveSpecialistModal = async () => {
+    if (!editingSpecialist) return;
+    setSavingSpecialist(true);
+    setErrorMessage(null);
+    try {
+      const saved = await saveSpecialistSystemMd(editingSpecialist);
+      setSpecialists((prev) =>
+        prev.map((s) => (s.slug === saved.slug ? saved : s))
+      );
+      setEditingSpecialist(null);
+      setStatusFeedback(
+        `Prompt do especialista "${saved.name}" atualizado em hq_specialists.`
+      );
+    } catch (err) {
+      setErrorMessage(
+        err instanceof Error ? err.message : 'Erro ao salvar especialista.'
+      );
+    } finally {
+      setSavingSpecialist(false);
+    }
+  };
+
+  const activeSpecialist = activeThread
+    ? specialistBySlug.get(activeThread.specialist_slug) || null
     : null;
 
   return (
     <div className="boardroom-root">
-      {/* 1. Barra Superior & Convocação */}
-      <section className="boardroom-topbar">
+      {/* Barra Superior do Orquestrador */}
+      <div className="boardroom-topbar">
         <div className="boardroom-topbar-header">
           <div className="boardroom-title-block">
             <h2>
-              <Building2 size={20} /> Conselho Executivo (Boardroom)
+              <Sparkles size={18} />
+              Orquestrador Multi-Agente
             </h2>
             <p>
-              Convoque uma diretoria para diagnosticar o projeto, edite a
-              proposta contra alucinações, colha pareceres cruzados e dispare a
-              especificação final para o Copilot.
+              Roteamento inteligente, janelas isoladas por especialista e
+              execução paralela conectada ao Repomix e <code>missions</code>.
             </p>
           </div>
 
           <div className="boardroom-project-controls">
             <div className="boardroom-project-picker">
-              <label htmlFor="boardroom-project-select">Projeto Alvo:</label>
+              <label htmlFor="orchestrator-project-select">Projeto:</label>
               <select
-                id="boardroom-project-select"
-                className="project-select"
+                id="orchestrator-project-select"
+                className="input-select"
                 value={selectedProjectId}
-                onChange={(e) => {
-                  setSelectedProjectId(e.target.value);
-                  setFocusContext('');
-                  setStatusFeedback(null);
-                  setErrorMessage(null);
-                }}
+                onChange={(e) => setSelectedProjectId(e.target.value)}
               >
-                {BOARDROOM_PROJECTS.map((project) => (
-                  <option key={project.id} value={project.id}>
-                    {project.label}
+                <option value="">Geral (Sem projeto específico)</option>
+                {BOARDROOM_PROJECTS.map((proj) => (
+                  <option key={proj.id} value={proj.id}>
+                    {proj.label}
                   </option>
                 ))}
               </select>
             </div>
 
-            <div className="repomix-context-bar">
-              {loadingContext ? (
-                <span className="repomix-badge repomix-badge-empty">
-                  <Loader2 size={12} className="spin" /> Verificando snapshot...
-                </span>
-              ) : projectContext ? (
-                <>
-                  <span className="repomix-badge repomix-badge-active">
-                    Contexto Real Ativo (~
-                    {projectContext.token_count.toLocaleString('pt-BR')} tokens •
-                    Atualizado em {formatContextDate(projectContext.updated_at)})
+            <label className="repomix-toggle-label">
+              <input
+                type="checkbox"
+                checked={includeRepoContext}
+                onChange={(e) => setIncludeRepoContext(e.target.checked)}
+              />
+              Contexto Repomix
+            </label>
+
+            {selectedProjectId && (
+              <div className="repomix-context-bar">
+                {loadingContext ? (
+                  <span className="repomix-badge repomix-badge-empty">
+                    <Loader2 size={12} className="spin" /> Repomix...
                   </span>
-                  <button
-                    type="button"
-                    className="btn btn-sm btn-ghost repomix-sync-btn"
-                    disabled={syncingRepomix}
-                    onClick={() => void handleSyncRepomix()}
+                ) : projectContext ? (
+                  <span
+                    className="repomix-badge repomix-badge-active"
+                    title={`Atualizado em ${formatDateTime(projectContext.updated_at)}`}
                   >
-                    <RefreshCw
-                      size={12}
-                      className={syncingRepomix ? 'spin' : undefined}
-                    />
-                    {syncingRepomix
-                      ? 'Atualizando...'
-                      : 'Atualizar Código (Repomix)'}
-                  </button>
-                </>
-              ) : (
+                    <FolderGit2 size={12} />
+                    ~{projectContext.token_count.toLocaleString('pt-BR')} tokens
+                  </span>
+                ) : (
+                  <span className="repomix-badge repomix-badge-empty">
+                    Sem snapshot Repomix
+                  </span>
+                )}
                 <button
                   type="button"
-                  className="repomix-badge repomix-badge-empty repomix-badge-clickable"
+                  className="btn btn-sm btn-ghost repomix-sync-btn"
                   disabled={syncingRepomix}
                   onClick={() => void handleSyncRepomix()}
+                  title="Solicitar indexação Repomix ao shev-bridge.py"
                 >
-                  {syncingRepomix ? (
-                    <>
-                      <Loader2 size={12} className="spin" /> Indexando via
-                      Repomix...
-                    </>
-                  ) : (
-                    'Sem snapshot de código (Clique para indexar via Repomix)'
-                  )}
+                  <RefreshCw
+                    size={13}
+                    className={syncingRepomix ? 'spin' : undefined}
+                  />
+                  {syncingRepomix ? 'Indexando...' : 'Sync Repomix'}
                 </button>
-              )}
-            </div>
+              </div>
+            )}
+
+            <button
+              type="button"
+              className="btn btn-sm btn-ghost"
+              onClick={() => void handleOpenModelsModal()}
+              title="Configurar modelos Gemini ativos (hq_system_config)"
+            >
+              <Settings size={14} />
+              Modelos Gemini
+            </button>
           </div>
         </div>
 
-        <div className="boardroom-focus-row">
-          <input
-            type="text"
-            className="boardroom-focus-input"
-            value={focusContext}
-            onChange={(e) => setFocusContext(e.target.value)}
-            placeholder="Direcionamento ou problema específico para esta reunião... (opcional)"
+        <form
+          className="orchestrator-dispatch-form"
+          onSubmit={(e) => void handleDispatchOrchestrator(e)}
+        >
+          <textarea
+            className="orchestrator-input"
+            rows={2}
+            value={userInput}
+            onChange={(e) => setUserInput(e.target.value)}
+            placeholder="Descreva sua demanda livremente (ex: 'Preciso estruturar uma campanha de prospecção no WhatsApp para o Vitrine Express e revisar a tabela de leads no Supabase')..."
           />
-        </div>
+          <button
+            type="submit"
+            className="btn btn-ai orchestrator-submit-btn"
+            disabled={dispatching || !userInput.trim()}
+          >
+            {dispatching ? (
+              <>
+                <Loader2 size={16} className="spin" />
+                Orquestrando...
+              </>
+            ) : (
+              <>
+                <Send size={16} />
+                Orquestrar
+              </>
+            )}
+          </button>
+        </form>
 
-        <div className="departments-grid">
-          {EXECUTIVE_DEPARTMENTS.map((dept) => {
-            const isLead = activeSession?.lead_department === dept.id;
-            const isGeneratingThis = generatingDept === dept.id;
+        {orchestratorReasoning && (
+          <div className="orchestrator-reasoning-bar">
+            <Bot size={14} />
+            <span>
+              <strong>Roteamento:</strong> {orchestratorReasoning}
+            </span>
+          </div>
+        )}
+      </div>
 
-            return (
-              <button
-                key={dept.id}
-                type="button"
-                className={`dept-card ${isLead ? 'is-lead' : ''}`}
-                style={{
-                  borderColor: isLead ? dept.accentColor : undefined,
-                  background: isLead ? dept.accentBg : undefined,
-                }}
-                disabled={generatingDept !== null}
-                onClick={() => void handleSummonDepartment(dept.id)}
-              >
-                <div className="dept-card-top">
-                  <span
-                    className="dept-icon-badge"
-                    style={{
-                      color: dept.accentColor,
-                      background: dept.accentBg,
-                      borderColor: dept.accentBorder,
-                    }}
-                  >
-                    {isGeneratingThis ? (
-                      <Loader2 size={16} className="spin" />
-                    ) : (
-                      <DepartmentIcon iconName={dept.iconName} size={16} />
-                    )}
-                  </span>
-                  <span className="dept-card-name">{dept.name}</span>
-                  {isLead && (
-                    <span
-                      className="dept-lead-pill"
-                      style={{
-                        color: dept.accentColor,
-                        borderColor: dept.accentBorder,
-                      }}
-                    >
-                      Líder
-                    </span>
-                  )}
-                </div>
-                <p className="dept-card-desc">{dept.focusSummary}</p>
-              </button>
-            );
-          })}
-        </div>
-      </section>
-
-      {errorMessage && <div className="error-banner">{errorMessage}</div>}
-      {(generatingDept !== null || generatingReviews) && (
-        <div className="status-banner">
-          <Loader2 size={15} className="spin" />
-          <span>
-            {generatingDept !== null
-              ? `Consultando ${getDepartmentById(generatingDept).name} via Gemini (com fallback automático)...`
-              : 'Consultando diretorias para parecer cruzado via Gemini...'}
-          </span>
+      {errorMessage && (
+        <div className="alert-banner alert-error">
+          <AlertCircle size={16} />
+          <span>{errorMessage}</span>
+          <button
+            type="button"
+            className="alert-close-btn"
+            onClick={() => setErrorMessage(null)}
+          >
+            <X size={14} />
+          </button>
         </div>
       )}
+
       {statusFeedback && (
-        <div className="status-banner">
-          <Sparkles size={15} />
+        <div className="alert-banner alert-success">
+          <Check size={16} />
           <span>{statusFeedback}</span>
+          <button
+            type="button"
+            className="alert-close-btn"
+            onClick={() => setStatusFeedback(null)}
+          >
+            <X size={14} />
+          </button>
         </div>
       )}
 
-      {/* 2. Área Central — Dossiê Editável & Pareceres Cruzados */}
-      {loadingSession ? (
-        <div className="empty-state">
-          <Loader2 size={20} className="spin" /> Carregando sessão do Conselho...
-        </div>
-      ) : !activeSession ? (
-        <div className="empty-state boardroom-empty">
-          <Users size={26} style={{ opacity: 0.65, marginBottom: 8 }} />
-          <div>
-            <strong>Nenhuma reunião em rascunho para {selectedProjectId}.</strong>
+      {/* Workspace Principal: Sidebar + Janela Isolada */}
+      <div className="orchestrator-workspace">
+        {/* Sidebar de Especialistas & Caixinhas Isoladas */}
+        <aside className="orchestrator-sidebar">
+          <div className="sidebar-section-header">
+            <span>Especialistas Ativos ({specialists.length})</span>
           </div>
-          <div style={{ marginTop: 4 }}>
-            Clique em uma das 6 cadeiras executivas acima para gerar a proposta
-            inicial via Gemini 3.8 Flash.
-          </div>
-        </div>
-      ) : (
-        <div className="boardroom-workspace">
-          <section className="dossier-panel">
-            <div className="dossier-header">
-              <div className="dossier-title-group">
-                {leadDeptConfig && (
-                  <span
-                    className="dept-icon-badge"
-                    style={{
-                      color: leadDeptConfig.accentColor,
-                      background: leadDeptConfig.accentBg,
-                      borderColor: leadDeptConfig.accentBorder,
-                    }}
-                  >
-                    <DepartmentIcon
-                      iconName={leadDeptConfig.iconName}
-                      size={18}
-                    />
-                  </span>
-                )}
-                <div>
-                  <h3>
-                    Dossiê da Diretoria Líder:{' '}
-                    <span style={{ color: leadDeptConfig?.accentColor }}>
-                      {leadDeptConfig?.name}
-                    </span>
-                  </h3>
-                  <span className="dossier-subtitle">
-                    Revise e edite livremente o texto abaixo para eliminar
-                    alucinações antes de solicitar pareceres ou aprovar.
-                  </span>
-                </div>
-              </div>
 
-              <div className="dossier-actions">
-                {hasUnsavedProposalChanges && (
-                  <span className="unsaved-pill">
-                    <AlertCircle size={13} /> Alterações não salvas
-                  </span>
-                )}
-                <button
-                  type="button"
-                  className="btn btn-ghost"
-                  onClick={() => void handleSaveProposalEdits()}
-                  disabled={savingProposal || !hasUnsavedProposalChanges}
-                >
-                  {savingProposal ? (
-                    <Loader2 size={14} className="spin" />
-                  ) : (
-                    <Save size={14} />
-                  )}
-                  Salvar Ajustes
-                </button>
-              </div>
-            </div>
-
-            <textarea
-              className="dossier-editor"
-              rows={15}
-              value={proposalDraft}
-              onChange={(e) => setProposalDraft(e.target.value)}
-              placeholder="Conteúdo da proposta executiva..."
-            />
-
-            {/* Solicitar Parecer das Outras Áreas */}
-            <div className="peer-request-bar">
-              <div className="peer-request-info">
-                <strong>Solicitar Parecer das Outras Áreas:</strong>
-                <div className="peer-chips">
-                  {remainingDepartments.map((dept) => {
-                    const checked = selectedReviewDepts.includes(dept.id);
-                    return (
-                      <button
-                        key={dept.id}
-                        type="button"
-                        className={`peer-chip ${checked ? 'selected' : ''}`}
-                        style={
-                          checked
-                            ? {
-                                borderColor: dept.accentColor,
-                                background: dept.accentBg,
-                                color: '#fff',
-                              }
-                            : undefined
-                        }
-                        onClick={() => toggleReviewDepartment(dept.id)}
-                      >
-                        <DepartmentIcon iconName={dept.iconName} size={13} />
-                        {dept.shortName}
-                      </button>
-                    );
-                  })}
+          <div className="specialist-filter-list">
+            <button
+              type="button"
+              className={`specialist-filter-pill ${filterSlug === 'all' ? 'active' : ''}`}
+              onClick={() => setFilterSlug('all')}
+            >
+              Todos ({threads.length})
+            </button>
+            {specialists.map((spec) => {
+              const count = threads.filter(
+                (t) => t.specialist_slug === spec.slug
+              ).length;
+              return (
+                <div key={spec.slug} className="specialist-pill-row">
                   <button
                     type="button"
-                    className="btn btn-sm btn-ghost"
-                    onClick={() =>
-                      setSelectedReviewDepts(
-                        selectedReviewDepts.length === remainingDepartments.length
-                          ? []
-                          : remainingDepartments.map((d) => d.id)
-                      )
-                    }
+                    className={`specialist-filter-pill ${filterSlug === spec.slug ? 'active' : ''}`}
+                    onClick={() => setFilterSlug(spec.slug)}
+                    title={spec.focus_summary}
                   >
-                    {selectedReviewDepts.length === remainingDepartments.length
-                      ? 'Limpar'
-                      : 'Todas as 5'}
+                    <span className="specialist-pill-name">{spec.name}</span>
+                    {spec.is_auto_created && (
+                      <span className="badge-novo">NOVO</span>
+                    )}
+                    <span className="specialist-pill-count">{count}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="specialist-edit-icon-btn"
+                    title={`Visualizar / Editar ${spec.slug}.md`}
+                    onClick={() => setEditingSpecialist({ ...spec })}
+                  >
+                    <Edit3 size={12} />
                   </button>
                 </div>
-              </div>
+              );
+            })}
+          </div>
 
-              <button
-                type="button"
-                className="btn btn-ai"
-                disabled={
-                  generatingReviews || selectedReviewDepts.length === 0
-                }
-                onClick={() => void handleRequestPeerReviews()}
-              >
-                {generatingReviews ? (
-                  <>
-                    <Loader2 size={15} className="spin" /> Consultando
-                    Diretorias...
-                  </>
-                ) : (
-                  <>
-                    <Users size={15} /> Solicitar Parecer (
-                    {selectedReviewDepts.length})
-                  </>
-                )}
-              </button>
-            </div>
-          </section>
+          <div className="sidebar-section-header">
+            <span>Janelas Isoladas ({filteredThreads.length})</span>
+          </div>
 
-          {/* Painel de Pareceres Cruzados */}
-          {peerReviews.length > 0 && (
-            <section className="peer-reviews-section">
-              <div className="peer-reviews-header">
-                <h3>Pareceres Cruzados ({peerReviews.length})</h3>
-                <span>
-                  Edite ou remova pareceres individuais antes de compilar a
-                  missão final.
-                </span>
-              </div>
-
-              <div className="peer-reviews-grid">
-                {peerReviews.map((review) => {
-                  const dept = getDepartmentById(review.department);
-                  const isEditing = editingReviewId === review.id;
-
-                  return (
-                    <article
-                      key={review.id}
-                      className="peer-review-card"
-                      style={{ borderTopColor: dept.accentColor }}
-                    >
-                      <div className="peer-review-card-header">
-                        <div className="peer-review-dept">
-                          <span
-                            className="dept-icon-badge"
-                            style={{
-                              color: dept.accentColor,
-                              background: dept.accentBg,
-                              borderColor: dept.accentBorder,
-                            }}
-                          >
-                            <DepartmentIcon
-                              iconName={dept.iconName}
-                              size={14}
-                            />
-                          </span>
-                          <div>
-                            <strong>{dept.name}</strong>
-                            <div className="peer-review-role">
-                              {dept.roleTitle}
-                            </div>
-                          </div>
-                        </div>
-
-                        <div className="peer-review-actions">
-                          {!isEditing && (
-                            <button
-                              type="button"
-                              className="btn btn-sm btn-ghost"
-                              title="Editar parecer"
-                              onClick={() => handleStartEditReview(review)}
-                            >
-                              <Edit3 size={13} />
-                            </button>
-                          )}
-                          <button
-                            type="button"
-                            className="btn btn-sm btn-danger-ghost"
-                            title="Excluir parecer"
-                            onClick={() => void handleDeleteReview(review.id)}
-                          >
-                            <Trash2 size={13} />
-                          </button>
-                        </div>
-                      </div>
-
-                      {isEditing ? (
-                        <div className="peer-review-edit-box">
-                          <textarea
-                            rows={6}
-                            value={editingReviewText}
-                            onChange={(e) =>
-                              setEditingReviewText(e.target.value)
-                            }
-                          />
-                          <div className="peer-review-edit-actions">
-                            <button
-                              type="button"
-                              className="btn btn-sm btn-ghost"
-                              onClick={() => setEditingReviewId(null)}
-                            >
-                              <X size={13} /> Cancelar
-                            </button>
-                            <button
-                              type="button"
-                              className="btn btn-sm btn-exec"
-                              onClick={() =>
-                                void handleSaveEditReview(review.id)
-                              }
-                            >
-                              <Check size={13} /> Salvar
-                            </button>
-                          </div>
-                        </div>
-                      ) : (
-                        <div className="peer-review-content">
-                          {review.content}
-                        </div>
-                      )}
-                    </article>
-                  );
-                })}
-              </div>
-            </section>
-          )}
-
-          {/* 3. Barra de Decisão & Disparo para o Copilot */}
-          <section className="decision-bar">
-            <div className="decision-summary">
-              <strong>Pronto para Execução?</strong>
-              <span>
-                Compila o dossiê editado + {peerReviews.length} parecer(es) e
-                envia para <code>missions</code> ({selectedProject.agentId}) com{' '}
-                <code>status = PENDING</code>.
-              </span>
-            </div>
-
-            <div className="decision-actions">
-              <button
-                type="button"
-                className="btn btn-danger-ghost"
-                disabled={discardingDraft || approvingMission}
-                onClick={() => void handleDiscardDraft()}
-              >
-                {discardingDraft ? (
-                  <Loader2 size={15} className="spin" />
-                ) : (
-                  <Trash2 size={15} />
-                )}
-                Descartar Rascunho
-              </button>
-
-              <button
-                type="button"
-                className="btn btn-exec"
-                disabled={approvingMission || discardingDraft}
-                onClick={() => void handleApproveAndDispatch()}
-              >
-                {approvingMission ? (
-                  <>
-                    <Loader2 size={15} className="spin" /> Disparando...
-                  </>
-                ) : (
-                  <>
-                    <Rocket size={15} /> Aprovar & Disparar para Copilot
-                  </>
-                )}
-              </button>
-            </div>
-          </section>
-        </div>
-      )}
-
-      {/* Histórico Colapsável de Decisões Aprovadas */}
-      <section className="boardroom-history">
-        <button
-          type="button"
-          className="history-toggle"
-          onClick={() => setHistoryOpen((prev) => !prev)}
-        >
-          <span className="history-toggle-left">
-            {historyOpen ? (
-              <ChevronDown size={16} />
-            ) : (
-              <ChevronRight size={16} />
-            )}
-            <History size={16} />
-            Histórico de Decisões Aprovadas — {selectedProjectId} (
-            {approvedHistory.length})
-          </span>
-          <span className="history-toggle-hint">
-            {historyOpen ? 'Ocultar' : 'Expandir'}
-          </span>
-        </button>
-
-        {historyOpen && (
-          <div className="history-list">
-            {approvedHistory.length === 0 ? (
-              <div className="empty-state">
-                Nenhuma decisão aprovada registrada para {selectedProjectId}.
+          <div className="threads-list">
+            {filteredThreads.length === 0 ? (
+              <div className="threads-empty">
+                Nenhuma janela aberta ainda. Envie uma solicitação acima para o
+                Orquestrador.
               </div>
             ) : (
-              approvedHistory.map((item) => {
-                const dept = getDepartmentById(item.lead_department);
-                const isExpanded = expandedHistoryId === item.id;
-                const dateLabel = new Date(
-                  item.updated_at || item.created_at
-                ).toLocaleString('pt-BR');
-                const linkedMission = findMissionForSession(
-                  item,
-                  projectMissions
-                );
-                const statusMeta = getMissionStatusMeta(linkedMission);
-                const canConfirm =
-                  linkedMission !== null &&
-                  linkedMission.status !== 'COMPLETED';
-                const isConfirming =
-                  linkedMission !== null &&
-                  confirmingMissionId === linkedMission.id;
-
+              filteredThreads.map((thread) => {
+                const spec = specialistBySlug.get(thread.specialist_slug);
+                const isActive = thread.id === activeThreadId;
                 return (
-                  <div key={item.id} className="history-item">
-                    <div className="history-item-row">
+                  <div
+                    key={thread.id}
+                    className={`thread-item ${isActive ? 'active' : ''}`}
+                    onClick={() => setActiveThreadId(thread.id)}
+                    role="button"
+                    tabIndex={0}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        setActiveThreadId(thread.id);
+                      }
+                    }}
+                  >
+                    <div className="thread-item-top">
+                      <span className="thread-spec-badge">
+                        {spec?.name || thread.specialist_slug}
+                        {spec?.is_auto_created && (
+                          <span className="badge-novo">NOVO</span>
+                        )}
+                      </span>
                       <button
                         type="button"
-                        className="history-item-header"
-                        onClick={() =>
-                          setExpandedHistoryId(isExpanded ? null : item.id)
-                        }
+                        className="thread-delete-btn"
+                        title="Excluir janela"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void handleDeleteThread(thread.id);
+                        }}
                       >
-                        <div className="history-item-meta">
-                          <span
-                            className="dept-lead-pill"
-                            style={{
-                              color: dept.accentColor,
-                              borderColor: dept.accentBorder,
-                            }}
-                          >
-                            {dept.name}
-                          </span>
-                          <span
-                            className={`exec-status-badge ${statusMeta.className}`}
-                          >
-                            {linkedMission?.status === 'COMPLETED' ? (
-                              <Check size={12} />
-                            ) : (
-                              <Clock size={12} />
-                            )}
-                            {statusMeta.label}
-                          </span>
-                          <span className="history-item-focus">
-                            {item.focus_context ||
-                              'Sessão executiva sem direcionamento específico'}
-                          </span>
-                        </div>
-                        <span className="history-item-date">{dateLabel}</span>
+                        <Trash2 size={12} />
                       </button>
-
-                      {canConfirm && linkedMission && (
-                        <button
-                          type="button"
-                          className="btn btn-sm btn-confirm-exec"
-                          disabled={isConfirming}
-                          onClick={() =>
-                            void handleConfirmMissionExecution(linkedMission)
-                          }
-                          title="Confirmar que esta diretriz já foi executada"
-                        >
-                          {isConfirming ? (
-                            <Loader2 size={13} className="spin-icon" />
-                          ) : (
-                            <Check size={13} />
-                          )}
-                          Confirmar Execução
-                        </button>
-                      )}
                     </div>
-
-                    {isExpanded && (
-                      <>
-                        {linkedMission && (
-                          <div className="history-item-exec-bar">
-                            <span>
-                              <strong>Status da Missão:</strong>{' '}
-                              {statusMeta.label}
-                            </span>
-                            {linkedMission.spec_filename && (
-                              <span>
-                                <strong>Arquivo:</strong>{' '}
-                                <code>specs/{linkedMission.spec_filename}</code>
-                              </span>
-                            )}
-                            {linkedMission.completed_at && (
-                              <span>
-                                <strong>Concluída em:</strong>{' '}
-                                {new Date(
-                                  linkedMission.completed_at
-                                ).toLocaleString('pt-BR')}
-                              </span>
-                            )}
-                          </div>
-                        )}
-                        <pre className="history-item-spec">
-                          {item.final_spec || item.proposal_text}
-                        </pre>
-                      </>
-                    )}
+                    <div className="thread-item-title">{thread.title}</div>
+                    <div className="thread-item-meta">
+                      {thread.project_id && (
+                        <span className="thread-project-tag">
+                          {thread.project_id}
+                        </span>
+                      )}
+                      {thread.parent_batch_id && (
+                        <span className="thread-multi-tag">Multi</span>
+                      )}
+                      <span>
+                        <Clock size={10} />{' '}
+                        {formatDateTime(thread.updated_at || thread.created_at)}
+                      </span>
+                    </div>
                   </div>
                 );
               })
             )}
           </div>
-        )}
-      </section>
+        </aside>
+
+        {/* Área Central da Thread Ativa */}
+        <section className="orchestrator-main">
+          {!activeThread ? (
+            <div className="boardroom-empty">
+              <Cpu size={32} />
+              <h3>Nenhuma janela de especialista selecionada</h3>
+              <p>
+                Digite uma demanda na barra superior para o Orquestrador criar
+                automaticamente uma ou mais janelas isoladas, ou selecione uma
+                janela existente na barra lateral.
+              </p>
+            </div>
+          ) : (
+            <>
+              {/* Cabeçalho da Thread */}
+              <div className="thread-header">
+                <div>
+                  <div className="thread-header-badges">
+                    <span className="thread-spec-badge">
+                      {activeSpecialist?.name || activeThread.specialist_slug}
+                    </span>
+                    {activeSpecialist?.is_auto_created && (
+                      <span className="badge-novo">NOVO</span>
+                    )}
+                    {activeThread.project_id && (
+                      <span className="thread-project-tag">
+                        {activeThread.project_id}
+                      </span>
+                    )}
+                  </div>
+                  <h3>{activeThread.title}</h3>
+                  {activeSpecialist?.role_title && (
+                    <p className="thread-role-subtitle">
+                      {activeSpecialist.role_title}
+                    </p>
+                  )}
+                </div>
+
+                {activeSpecialist && (
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-ghost"
+                    onClick={() =>
+                      setEditingSpecialist({ ...activeSpecialist })
+                    }
+                  >
+                    <FileCode2 size={14} />
+                    Ver / Editar .md
+                  </button>
+                )}
+              </div>
+
+              {/* Síntese Executiva do Orquestrador + Pílulas Multi-Agente */}
+              {activeThread.consolidated_summary && (
+                <div className="consolidated-summary-card">
+                  <button
+                    type="button"
+                    className="consolidated-summary-toggle"
+                    onClick={() => setSummaryExpanded((prev) => !prev)}
+                  >
+                    <span>
+                      <Sparkles size={14} />
+                      Síntese Executiva do Orquestrador
+                    </span>
+                    {summaryExpanded ? (
+                      <ChevronDown size={15} />
+                    ) : (
+                      <ChevronRight size={15} />
+                    )}
+                  </button>
+
+                  {batchSiblingThreads.length > 1 && (
+                    <div className="batch-siblings-pills">
+                      <span className="batch-label">Lote paralelo:</span>
+                      {batchSiblingThreads.map((sib) => {
+                        const sibSpec = specialistBySlug.get(
+                          sib.specialist_slug
+                        );
+                        return (
+                          <button
+                            key={sib.id}
+                            type="button"
+                            className={`batch-pill ${sib.id === activeThread.id ? 'active' : ''}`}
+                            onClick={() => setActiveThreadId(sib.id)}
+                          >
+                            {sibSpec?.name || sib.specialist_slug}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {summaryExpanded && (
+                    <div className="consolidated-summary-body">
+                      {activeThread.consolidated_summary}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Histórico Isolado */}
+              <div className="thread-messages">
+                {activeMessages.map((msg) => (
+                  <div
+                    key={msg.id}
+                    className={`thread-message thread-message-${msg.role}`}
+                  >
+                    <div className="thread-message-header">
+                      <span className="thread-message-author">
+                        {msg.role === 'user'
+                          ? 'Prompt Direcionado (Orquestrador / Você)'
+                          : activeSpecialist?.name ||
+                            activeThread.specialist_slug}
+                      </span>
+                      <div className="thread-message-meta">
+                        {msg.model_used && (
+                          <span className="model-badge">{msg.model_used}</span>
+                        )}
+                        <span>{formatDateTime(msg.created_at)}</span>
+                      </div>
+                    </div>
+
+                    {msg.role === 'user' && msg.raw_input && (
+                      <details className="raw-input-details">
+                        <summary>Ver solicitação original bruta</summary>
+                        <p>{msg.raw_input}</p>
+                      </details>
+                    )}
+
+                    <div className="thread-message-content">{msg.content}</div>
+
+                    {msg.role === 'assistant' && (
+                      <div className="thread-message-actions">
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-exec"
+                          disabled={dispatchingMissionMsgId === msg.id}
+                          onClick={() => void handleDispatchToIde(msg)}
+                        >
+                          {dispatchingMissionMsgId === msg.id ? (
+                            <>
+                              <Loader2 size={13} className="spin" />
+                              Despachando...
+                            </>
+                          ) : (
+                            <>
+                              <Rocket size={13} />
+                              Despachar para IDE (missions)
+                            </>
+                          )}
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+
+              {/* Input Inferior de Conversa Contínua Isolada */}
+              <form
+                className="thread-followup-form"
+                onSubmit={(e) => void handleSendFollowUp(e)}
+              >
+                <input
+                  type="text"
+                  className="thread-followup-input"
+                  value={followUpInput}
+                  onChange={(e) => setFollowUpInput(e.target.value)}
+                  placeholder={`Continuar conversa isolada com ${activeSpecialist?.name || activeThread.specialist_slug}...`}
+                />
+                <button
+                  type="submit"
+                  className="btn btn-ai"
+                  disabled={sendingFollowUp || !followUpInput.trim()}
+                >
+                  {sendingFollowUp ? (
+                    <Loader2 size={15} className="spin" />
+                  ) : (
+                    <MessageSquare size={15} />
+                  )}
+                  Enviar
+                </button>
+              </form>
+            </>
+          )}
+
+          {/* Barra Inferior de Missões Recentes (shev-bridge.py) */}
+          {selectedProjectId && projectMissions.length > 0 && (
+            <div className="boardroom-missions-strip">
+              <span className="missions-strip-title">
+                Missions ({resolvedAgentId}):
+              </span>
+              <div className="missions-strip-items">
+                {projectMissions.slice(0, 5).map((m) => {
+                  const meta = getMissionStatusMeta(m);
+                  return (
+                    <span
+                      key={m.id}
+                      className={`mission-pill ${meta.className}`}
+                      title={m.raw_idea.slice(0, 140)}
+                    >
+                      {meta.label} • {formatDateTime(m.created_at)}
+                    </span>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+        </section>
+      </div>
+
+      {/* Modal de Configuração de Modelos Gemini (hq_system_config) */}
+      {showModelsModal && (
+        <div className="modal-backdrop">
+          <div className="modal-card">
+            <div className="modal-header">
+              <h3>
+                <Settings size={16} />
+                Modelos Gemini Ativos (hq_system_config)
+              </h3>
+              <button
+                type="button"
+                className="btn btn-sm btn-ghost"
+                onClick={() => setShowModelsModal(false)}
+              >
+                <X size={15} />
+              </button>
+            </div>
+            <div className="modal-body">
+              <label className="modal-field-label">
+                Chain Orquestrador (1 por linha, ordem de fallback):
+              </label>
+              <textarea
+                className="modal-textarea"
+                rows={4}
+                value={orchestratorModelsText}
+                onChange={(e) => setOrchestratorModelsText(e.target.value)}
+              />
+
+              <label className="modal-field-label">
+                Chain Especialistas (1 por linha, ordem de fallback):
+              </label>
+              <textarea
+                className="modal-textarea"
+                rows={4}
+                value={specialistModelsText}
+                onChange={(e) => setSpecialistModelsText(e.target.value)}
+              />
+            </div>
+            <div className="modal-footer">
+              <button
+                type="button"
+                className="btn btn-ghost"
+                onClick={() => setShowModelsModal(false)}
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                className="btn btn-exec"
+                disabled={savingModels}
+                onClick={() => void handleSaveModelChains()}
+              >
+                {savingModels ? (
+                  <Loader2 size={14} className="spin" />
+                ) : (
+                  <Save size={14} />
+                )}
+                Salvar em hq_system_config
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Visualizar / Editar .md do Especialista */}
+      {editingSpecialist && (
+        <div className="modal-backdrop">
+          <div className="modal-card modal-card-lg">
+            <div className="modal-header">
+              <h3>
+                <FileCode2 size={16} />
+                Especialista: {editingSpecialist.slug}.md
+                {editingSpecialist.is_auto_created && (
+                  <span className="badge-novo">NOVO</span>
+                )}
+              </h3>
+              <button
+                type="button"
+                className="btn btn-sm btn-ghost"
+                onClick={() => setEditingSpecialist(null)}
+              >
+                <X size={15} />
+              </button>
+            </div>
+            <div className="modal-body">
+              <div className="modal-grid-2">
+                <div>
+                  <label className="modal-field-label">Nome</label>
+                  <input
+                    type="text"
+                    className="modal-input"
+                    value={editingSpecialist.name}
+                    onChange={(e) =>
+                      setEditingSpecialist({
+                        ...editingSpecialist,
+                        name: e.target.value,
+                      })
+                    }
+                  />
+                </div>
+                <div>
+                  <label className="modal-field-label">Cargo / Role</label>
+                  <input
+                    type="text"
+                    className="modal-input"
+                    value={editingSpecialist.role_title}
+                    onChange={(e) =>
+                      setEditingSpecialist({
+                        ...editingSpecialist,
+                        role_title: e.target.value,
+                      })
+                    }
+                  />
+                </div>
+              </div>
+
+              <label className="modal-field-label">Resumo de Foco</label>
+              <input
+                type="text"
+                className="modal-input"
+                value={editingSpecialist.focus_summary}
+                onChange={(e) =>
+                  setEditingSpecialist({
+                    ...editingSpecialist,
+                    focus_summary: e.target.value,
+                  })
+                }
+              />
+
+              <label className="modal-field-label">
+                System Prompt (Markdown)
+              </label>
+              <textarea
+                className="modal-textarea modal-textarea-code"
+                rows={14}
+                value={editingSpecialist.system_md}
+                onChange={(e) =>
+                  setEditingSpecialist({
+                    ...editingSpecialist,
+                    system_md: e.target.value,
+                  })
+                }
+              />
+            </div>
+            <div className="modal-footer">
+              <button
+                type="button"
+                className="btn btn-ghost"
+                onClick={() => setEditingSpecialist(null)}
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                className="btn btn-exec"
+                disabled={savingSpecialist}
+                onClick={() => void handleSaveSpecialistModal()}
+              >
+                {savingSpecialist ? (
+                  <Loader2 size={14} className="spin" />
+                ) : (
+                  <Save size={14} />
+                )}
+                Salvar Especialista
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

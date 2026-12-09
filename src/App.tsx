@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { BookOpen, Building2, Check, Copy, FolderOpen, LayoutDashboard, Network, Terminal, TrendingUp } from 'lucide-react';
 import { supabase } from './lib/supabase';
+import { getModelChain } from './lib/modelRegistry';
 import { BoardroomTab } from './components/BoardroomTab';
 import { CommandCenterTab, type LaunchFeedback } from './components/CommandCenterTab';
 import { EcosystemMapTab } from './components/EcosystemMapTab';
@@ -228,21 +229,42 @@ Responda APENAS com um array JSON válido de 3 strings curtas e diretas (sem mar
 ["Melhoria 1", "Melhoria 2", "Melhoria 3"]`;
 
     try {
-      const resp = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${key}`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }] }),
+      const models = await getModelChain('specialist');
+      const retryable = new Set([503, 429, 404]);
+      let parsed: string[] | null = null;
+      let lastError: Error | null = null;
+
+      for (let i = 0; i < models.length; i++) {
+        const model = models[i];
+        const isLast = i === models.length - 1;
+        const resp = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(key)}`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }] }),
+          }
+        );
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok) {
+          lastError = new Error(
+            data?.error?.message || `HTTP ${resp.status} (${model})`
+          );
+          if (retryable.has(resp.status) && !isLast) continue;
+          throw lastError;
         }
-      );
-      const data = await resp.json();
-      const rawText = String(
-        data?.candidates?.[0]?.content?.parts?.[0]?.text || ''
-      )
-        .replace(/```json|```/g, '')
-        .trim();
-      const parsed = JSON.parse(rawText) as string[];
+        const rawText = String(
+          data?.candidates?.[0]?.content?.parts?.[0]?.text || ''
+        )
+          .replace(/```json|```/g, '')
+          .trim();
+        parsed = JSON.parse(rawText) as string[];
+        break;
+      }
+
+      if (!parsed) {
+        throw lastError || new Error('Nenhum modelo retornou sugestões.');
+      }
       setAuditSuggestions(parsed);
     } catch {
       setAuditError(

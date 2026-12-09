@@ -5,14 +5,61 @@ import {
   type LivroRegistro,
 } from './_shared.js';
 
-const GEMINI_MODELS = [
+const DEFAULT_GEMINI_MODELS = [
   'gemini-3.8-flash',
   'gemini-3.8-flash-lite',
   'gemini-3.5-flash',
-  'gemini-2.5-flash',
 ] as const;
 
 const RETRYABLE_STATUS_CODES = new Set([503, 429, 404]);
+const MODEL_CACHE_TTL_MS = 60_000;
+
+let cachedModels: { list: string[]; expiresAt: number } | null = null;
+
+async function getDynamicModelChain(
+  supabase: ReturnType<typeof getServerSupabase>
+): Promise<string[]> {
+  if (cachedModels && Date.now() < cachedModels.expiresAt) {
+    return cachedModels.list;
+  }
+
+  try {
+    const { data, error } = await supabase
+      .from('hq_system_config')
+      .select('value')
+      .eq('key', 'gemini_model_chains')
+      .maybeSingle();
+
+    if (!error && data?.value) {
+      const parsed =
+        typeof data.value === 'string' ? JSON.parse(data.value) : data.value;
+      const rawList = Array.isArray(parsed?.specialist)
+        ? parsed.specialist
+        : Array.isArray(parsed?.orchestrator)
+          ? parsed.orchestrator
+          : [];
+      const cleaned = rawList
+        .map((m: unknown) => (typeof m === 'string' ? m.trim() : ''))
+        .filter(Boolean);
+      if (cleaned.length > 0) {
+        cachedModels = {
+          list: cleaned,
+          expiresAt: Date.now() + MODEL_CACHE_TTL_MS,
+        };
+        return cleaned;
+      }
+    }
+  } catch {
+    // fallback seguro abaixo
+  }
+
+  const fallback = [...DEFAULT_GEMINI_MODELS];
+  cachedModels = {
+    list: fallback,
+    expiresAt: Date.now() + MODEL_CACHE_TTL_MS,
+  };
+  return fallback;
+}
 
 const TRANSLATOR_SYSTEM_PROMPT =
   "Você é o tradutor literário do livro 'Cotocopositivo 2026', de Vinícius Wagner Nunes. Traduza a reflexão do português para o inglês mantendo um tom inspirador, luminoso, espiritual, natural e positivo. Retorne APENAS o texto traduzido em inglês, sem aspas extras, sem comentários e sem prefixos.";
@@ -31,13 +78,14 @@ interface SaveRequestBody {
 
 async function translateToEnglish(
   versaoPt: string,
-  apiKey: string
+  apiKey: string,
+  models: string[]
 ): Promise<string> {
   let lastError: Error | null = null;
 
-  for (let i = 0; i < GEMINI_MODELS.length; i++) {
-    const model = GEMINI_MODELS[i];
-    const isLastAttempt = i === GEMINI_MODELS.length - 1;
+  for (let i = 0; i < models.length; i++) {
+    const model = models[i];
+    const isLastAttempt = i === models.length - 1;
     const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
 
     const response = await fetch(endpoint, {
@@ -129,10 +177,11 @@ export default async function handler(req: any, res: any) {
     }
 
     const supabase = getServerSupabase();
+    const models = await getDynamicModelChain(supabase);
     const updatedRecords: LivroRegistro[] = [];
 
     for (const item of validItems) {
-      const versaoEn = await translateToEnglish(item.versao_pt, apiKey);
+      const versaoEn = await translateToEnglish(item.versao_pt, apiKey, models);
       const { data, error } = await supabase
         .from('livro_cotocopositivo')
         .update({

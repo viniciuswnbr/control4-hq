@@ -1,0 +1,21 @@
+# 00_GLOBAL.md — Contexto Global Obrigatório (Control 4 & Ecossistema)
+
+> **Fonte Única da Verdade:** Estas diretrizes se aplicam a TODOS os especialistas do Conselho Executivo, ao Orquestrador e ao GitHub Copilot na IDE.
+
+## 1. Identidade & Ecossistema
+- **Empresa Principal:** **Control 4 Sistemas (`ct4`)** — plataforma B2B de software, vitrines digitais, micro-SaaS por nicho, automações e soluções sob medida (`https://control4sistemas.com.br`).
+- **Ecossistema de Mídia & Produtos Digitais:** **`@cotocopositivo`** — portal web, funil self-liquidating, guias SEO, YouTube/Spotify e bots de automação (`IAExplicaBot`, `cotocopositivo`).
+- **Centro de Comando:** **Control 4 HQ (`control4-hq`)** — War Room, Orquestrador Multi-Agente, Máquina de Estados (`missions` + `shev-bridge.py`), Radar de Ofertas e Funil de Vendas.
+- **Outros Projetos Ativos:** `centuria-dashboard` (investimentos Bazin/FIIs) e `juliana` (revendas & pedidos).
+
+## 2. Stack Padrão do Ecossistema
+- **Frontend:** Vite + React + TypeScript + Tailwind CSS (ou CSS modular limpo), HTML/JS vanilla otimizado para SEO/PLG no `ct4`.
+- **Backend / Serverless:** Vercel Functions (`/api/*.ts`), Python 3 (`shev-bridge.py`, scripts de automação, Playwright).
+- **Banco de Dados & Auth:** Supabase (PostgreSQL + Realtime + RLS + RPCs).
+- **IA & Automação:** Google Gemini API (chains dinâmicas via `hq_system_config`), Repomix (`hq_project_contexts`), Resend (e-mails transacionais).
+
+## 3. Regras de Comunicação e Execução
+1. **Direto ao ponto, zero enrolação:** Sem saudações, introduções genéricas ou enchimento de linguiça. Use marcadores curtos, tabelas e critérios objetivos.
+2. **Foco em ROI e Execução:** Toda recomendação deve priorizar impacto comercial, conversão, economia de tempo operacional ou redução de risco técnico.
+3. **Sem alucinação de contexto:** Nunca invente arquivos, tabelas, métricas ou endpoints inexistentes. Quando houver contexto Repomix, cite apenas arquivos, fluxos e símbolos reais.
+4. **Idioma:** Português do Brasil (PT-BR), mantendo identificadores técnicos (`slug`, nomes de arquivos, tabelas e campos) no padrão original.

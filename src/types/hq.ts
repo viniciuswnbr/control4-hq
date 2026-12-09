@@ -104,3 +104,62 @@ export interface ProjectContext {
   token_count: number;
   updated_at: string;
 }
+
+export interface ModelChainsConfig {
+  orchestrator: string[];
+  specialist: string[];
+}
+
+export interface Specialist {
+  slug: string;
+  name: string;
+  role_title: string;
+  focus_summary: string;
+  system_md: string;
+  is_auto_created?: boolean;
+  is_active?: boolean;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface AgentThread {
+  id: string;
+  specialist_slug: string;
+  project_id: string | null;
+  title: string;
+  parent_batch_id: string | null;
+  consolidated_summary: string | null;
+  created_at: string;
+  updated_at?: string;
+}
+
+export interface AgentMessage {
+  id: string;
+  thread_id: string;
+  role: 'user' | 'assistant';
+  raw_input?: string | null;
+  content: string;
+  model_used?: string | null;
+  created_at: string;
+}
+
+export interface OrchestratorCreateSpecialist {
+  slug: string;
+  name: string;
+  role_title: string;
+  focus_summary: string;
+  system_md: string;
+}
+
+export interface OrchestratorTaskPlan {
+  specialist_slug: string;
+  thread_title: string;
+  refined_prompt: string;
+}
+
+export interface OrchestratorPlan {
+  mode: 'single' | 'multi';
+  reasoning: string;
+  create_specialist: OrchestratorCreateSpecialist | null;
+  tasks: OrchestratorTaskPlan[];
+}

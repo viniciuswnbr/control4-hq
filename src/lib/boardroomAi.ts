@@ -2,13 +2,8 @@ import {
   BOARDROOM_BASE_OUTPUT_RULES,
   getDepartmentById,
 } from '../data/departments';
+import { getModelChain } from './modelRegistry';
 import type { DepartmentId } from '../types/hq';
-
-export const GEMINI_MODELS = [
-  'gemini-3.8-flash',
-  'gemini-3.8-flash-lite',
-  'gemini-3.5-flash',
-] as const;
 
 const RETRYABLE_STATUS_CODES = new Set([503, 429, 404]);
 
@@ -70,11 +65,12 @@ async function callGeminiFlash(
     );
   }
 
+  const models = await getModelChain('specialist');
   let lastError: Error | null = null;
 
-  for (let i = 0; i < GEMINI_MODELS.length; i++) {
-    const model = GEMINI_MODELS[i];
-    const isLastAttempt = i === GEMINI_MODELS.length - 1;
+  for (let i = 0; i < models.length; i++) {
+    const model = models[i];
+    const isLastAttempt = i === models.length - 1;
 
     const response = await fetch(
       `${getGeminiEndpoint(model)}?key=${encodeURIComponent(apiKey)}`,
