@@ -1,5 +1,5 @@
 # ECOSYSTEM_STATE (Espelho Público Sanitizado)
-# Sincronizado em: 2026-12-09 10:03:14-0300 (UTC: 2026-12-09T13:03:14Z)
+# Sincronizado em: 2026-12-09 12:51:24-0300 (UTC: 2026-12-09T15:51:24Z)
 # Fonte: C:\Users\shev\Documents\_orchestrator\ECOSYSTEM_STATE.md
 
 # ECOSYSTEM_STATE.md — Fonte Única de Verdade
@@ -37,6 +37,7 @@
   3. Executar `git add`, `git commit` e `git push origin main` nos repositórios alterados (incluindo `_orchestrator` e `control4-hq`).
   4. Responder apenas com confirmação objetiva de 1 linha (`✅ Sincronizado em origin/main e https://control4-hq.vercel.app/ecosystem-state.txt`), sem solicitar cópia manual de handoff.
 - **Git Automático:** Em repositórios com `.git`, revisar `git status`, fazer `git add`, `git commit` e `git push` (quando houver `remote`), nunca versionando `.env`, tokens ou credenciais.
+- **Protocolo de Entrada de Produto (Cascata Obrigatória):** Sempre que um novo produto ou oferta for criado/alterado, atualizar obrigatoriamente em cascata antes do commit: (1) catálogo (`apps-catalog.js`, `products-registry.js`, `api/_products.js` ou `funnel-config.js`), (2) mapeamento da oferta/preço Hotmart (`api/webhook-ativacao.js`), (3) rewrites no `vercel.json`, (4) `sitemap.xml`, (5) `llms.txt` e `llms-full.txt`, (6) ping IndexNow e (7) `ECOSYSTEM_STATE.md` via `sync_state.py` — nunca exigir comandos manuais do usuário.
 
 ## 4. Backlog Priorizado (Próximos Passos)
 - **P1:** Prospecção comercial Control 4 Sistemas (vender Vitrine Express e apresentar proposta em fases para o cliente Auto-Escola Connect).
