@@ -29,7 +29,6 @@ interface CommandCenterTabProps {
   onPromoteToIDE: (missionId: string) => void;
   onCompleteMission: (missionId: string, agentId: string) => void;
   onDeleteMission: (missionId: string) => void;
-  onAuditProject: (agentId: string) => void;
   onLaunchProject: (agent: Agent, config: ProjectConfig) => void;
   onOpenFallbackModal: (config: ProjectConfig, bridgeOffline?: boolean) => void;
 }
@@ -90,7 +89,6 @@ export function CommandCenterTab({
   onPromoteToIDE,
   onCompleteMission,
   onDeleteMission,
-  onAuditProject,
   onLaunchProject,
   onOpenFallbackModal,
 }: CommandCenterTabProps) {
@@ -234,13 +232,6 @@ export function CommandCenterTab({
               <div className="backlog-box">
                 <div className="backlog-header">
                   <span>Fila de Melhorias ({backlogItems.length})</span>
-                  <button
-                    type="button"
-                    className="btn btn-sm btn-ai"
-                    onClick={() => onAuditProject(agent.id)}
-                  >
-                    ✨ Sugerir Melhorias
-                  </button>
                 </div>
 
                 <div className="backlog-list">
@@ -323,7 +314,7 @@ export function CommandCenterTab({
                         textAlign: 'center',
                       }}
                     >
-                      Nenhuma melhoria pendente. Adicione abaixo ou clique em Sugerir.
+                      Nenhuma melhoria pendente. Adicione uma ideia abaixo.
                     </div>
                   )}
                 </div>

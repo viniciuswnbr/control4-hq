@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { BookOpen, Building2, Check, Copy, FolderOpen, LayoutDashboard, Network, Terminal, TrendingUp } from 'lucide-react';
 import { supabase } from './lib/supabase';
-import { getModelChain } from './lib/modelRegistry';
 import { BoardroomTab } from './components/BoardroomTab';
 import { CommandCenterTab, type LaunchFeedback } from './components/CommandCenterTab';
 import { EcosystemMapTab } from './components/EcosystemMapTab';
@@ -21,7 +20,7 @@ export function App() {
     if (window.location.pathname === '/ecossistema') return 'ecosystem';
     if (window.location.pathname === '/livro') return 'livro';
     if (window.location.pathname === '/vendas') return 'sales';
-    return 'command-center';
+    return 'boardroom';
   });
   const [connStatus, setConnStatus] = useState<string>('● Conectando...');
   const [agents, setAgents] = useState<Agent[]>([]);
@@ -32,10 +31,6 @@ export function App() {
   // Modais
   const [showMissionModal, setShowMissionModal] = useState(false);
   const [showKeyModal, setShowKeyModal] = useState(false);
-  const [auditAgent, setAuditAgent] = useState<Agent | null>(null);
-  const [auditLoading, setAuditLoading] = useState(false);
-  const [auditError, setAuditError] = useState<string | null>(null);
-  const [auditSuggestions, setAuditSuggestions] = useState<string[]>([]);
 
   // 1-Clique para Abrir
   const [launchFeedbacks, setLaunchFeedbacks] = useState<Record<string, LaunchFeedback>>({});
@@ -204,89 +199,6 @@ export function App() {
     setShowKeyModal(false);
   };
 
-  const handleAuditProject = async (agentId: string) => {
-    const key = localStorage.getItem('HQ_GEMINI_KEY');
-    if (!key) {
-      handleOpenKeyModal();
-      return;
-    }
-
-    const agent = agents.find((a) => a.id === agentId);
-    if (!agent) return;
-
-    setAuditAgent(agent);
-    setAuditLoading(true);
-    setAuditError(null);
-    setAuditSuggestions([]);
-
-    const prompt = `Você é um Arquiteto de Software e Produto Sênior.
-Analise o projeto abaixo e sugira exatamente 3 melhorias práticas, de alto impacto e implementação rápida.
-Projeto: ${agent.project_name}
-Stack: ${agent.stack || 'Padrão'}
-Regras: ${agent.agent_context || 'Nenhuma regra extra'}
-
-Responda APENAS com um array JSON válido de 3 strings curtas e diretas (sem markdown, sem crases). Exemplo:
-["Melhoria 1", "Melhoria 2", "Melhoria 3"]`;
-
-    try {
-      const models = await getModelChain('specialist');
-      const retryable = new Set([503, 429, 404]);
-      let parsed: string[] | null = null;
-      let lastError: Error | null = null;
-
-      for (let i = 0; i < models.length; i++) {
-        const model = models[i];
-        const isLast = i === models.length - 1;
-        const resp = await fetch(
-          `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(key)}`,
-          {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }] }),
-          }
-        );
-        const data = await resp.json().catch(() => ({}));
-        if (!resp.ok) {
-          lastError = new Error(
-            data?.error?.message || `HTTP ${resp.status} (${model})`
-          );
-          if (retryable.has(resp.status) && !isLast) continue;
-          throw lastError;
-        }
-        const rawText = String(
-          data?.candidates?.[0]?.content?.parts?.[0]?.text || ''
-        )
-          .replace(/```json|```/g, '')
-          .trim();
-        parsed = JSON.parse(rawText) as string[];
-        break;
-      }
-
-      if (!parsed) {
-        throw lastError || new Error('Nenhum modelo retornou sugestões.');
-      }
-      setAuditSuggestions(parsed);
-    } catch {
-      setAuditError(
-        'Erro ao gerar sugestões. Verifique sua chave Gemini em "🔑 API Auditor".'
-      );
-    } finally {
-      setAuditLoading(false);
-    }
-  };
-
-  const handleAcceptSuggestion = async (suggestion: string) => {
-    if (!auditAgent) return;
-    await supabase.from('missions').insert({
-      agent_id: auditAgent.id,
-      task_type: 'FEATURE',
-      raw_idea: suggestion,
-      status: 'BACKLOG',
-    });
-    setAuditAgent(null);
-    await loadMissions();
-  };
-
   const handleOpenFallbackModal = (config: ProjectConfig, bridgeOffline = false) => {
     setCopiedField(null);
     setFallbackModal({ config, bridgeOffline });
@@ -392,17 +304,6 @@ Responda APENAS com um array JSON válido de 3 strings curtas e diretas (sem mar
       <nav className="main-nav" aria-label="Navegação Principal">
         <button
           type="button"
-          className={`nav-tab ${activeTab === 'command-center' ? 'active' : ''}`}
-          onClick={() => {
-            setActiveTab('command-center');
-            window.history.replaceState(null, '', '/');
-          }}
-        >
-          <LayoutDashboard size={16} />
-          Command Center
-        </button>
-        <button
-          type="button"
           className={`nav-tab ${activeTab === 'boardroom' ? 'active' : ''}`}
           onClick={() => {
             setActiveTab('boardroom');
@@ -410,7 +311,18 @@ Responda APENAS com um array JSON válido de 3 strings curtas e diretas (sem mar
           }}
         >
           <Building2 size={16} />
-          Conselho Executivo
+          Orquestrador
+        </button>
+        <button
+          type="button"
+          className={`nav-tab ${activeTab === 'command-center' ? 'active' : ''}`}
+          onClick={() => {
+            setActiveTab('command-center');
+            window.history.replaceState(null, '', '/');
+          }}
+        >
+          <LayoutDashboard size={16} />
+          Operações &amp; Bridge
         </button>
         <button
           type="button"
@@ -463,7 +375,6 @@ Responda APENAS com um array JSON válido de 3 strings curtas e diretas (sem mar
             void handleCompleteMission(missionId, agentId)
           }
           onDeleteMission={(missionId) => void handleDeleteMission(missionId)}
-          onAuditProject={(agentId) => void handleAuditProject(agentId)}
           onLaunchProject={(agent, config) => void handleLaunchProject(agent, config)}
           onOpenFallbackModal={handleOpenFallbackModal}
         />
@@ -542,62 +453,6 @@ Responda APENAS com um array JSON válido de 3 strings curtas e diretas (sem mar
                 onClick={() => void handleSaveMission('PENDING')}
               >
                 ⚡ Executar Agora na IDE
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Modal Auditor de Melhorias (IA) */}
-      {auditAgent && (
-        <div
-          className="modal-overlay"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) setAuditAgent(null);
-          }}
-        >
-          <div className="modal">
-            <h3>✨ Sugestões para {auditAgent.project_name}</h3>
-            <p
-              style={{
-                fontSize: '0.8rem',
-                color: 'var(--muted)',
-                marginTop: 0,
-              }}
-            >
-              Sugestões geradas com base na stack e nas regras de negócio do
-              projeto:
-            </p>
-
-            {auditLoading && (
-              <p style={{ color: '#9ca3af' }}>
-                Analisando stack e regras de negócio...
-              </p>
-            )}
-            {auditError && <p style={{ color: '#f87171' }}>{auditError}</p>}
-
-            {!auditLoading &&
-              !auditError &&
-              auditSuggestions.map((s, idx) => (
-                <div key={idx} className="suggestion-card">
-                  <span>{s}</span>
-                  <button
-                    type="button"
-                    className="btn btn-sm"
-                    onClick={() => void handleAcceptSuggestion(s)}
-                  >
-                    + Backlog
-                  </button>
-                </div>
-              ))}
-
-            <div className="modal-actions">
-              <button
-                type="button"
-                className="btn btn-ghost"
-                onClick={() => setAuditAgent(null)}
-              >
-                Fechar
               </button>
             </div>
           </div>
