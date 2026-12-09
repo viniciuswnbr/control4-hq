@@ -623,8 +623,8 @@ export interface CompileTechnicalSpecInput {
 
 export const MANDATORY_CLOSING_PROTOCOL_BLOCK = `---
 ### Protocolo Obrigatório de Encerramento
-Ao finalizar a implementação e validar o build/funcionamento (ou caso ocorra um erro bloqueante), grave o arquivo \`.mission-result.json\` na raiz do projeto com o formato:
-\`{"mission_id": "<ID_DA_MISSAO>", "status": "COMPLETED" | "FAILED", "summary": "resumo curto do que foi feito ou do erro"}\``;
+Ao finalizar a implementação e validar o build (ou em caso de erro bloqueante), grave na raiz do repositório o arquivo \`.mission-result.json\` com:
+\`{"mission_id": "<ID_DA_MISSAO>", "status": "COMPLETED" | "FAILED", "summary": "resumo curto do resultado ou erro"}\``;
 
 export function appendMandatoryClosingProtocol(
   spec: string,

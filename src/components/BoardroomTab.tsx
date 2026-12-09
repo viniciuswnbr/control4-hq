@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   Bot,
@@ -23,6 +23,7 @@ import {
 import { BOARDROOM_PROJECTS } from '../data/departments';
 import { getModelChains, updateModelChains } from '../lib/modelRegistry';
 import {
+  appendMandatoryClosingProtocol,
   compileTechnicalSpecForAntigravity,
   dispatchToOrchestrator,
   loadSpecialists,
@@ -104,6 +105,13 @@ export function BoardroomTab({ agents, onMissionCreated }: BoardroomTabProps) {
   const [loadingContext, setLoadingContext] = useState<boolean>(false);
   const [syncingRepomix, setSyncingRepomix] = useState<boolean>(false);
   const [projectMissions, setProjectMissions] = useState<Mission[]>([]);
+  const [activeMissionPopoverId, setActiveMissionPopoverId] = useState<
+    string | null
+  >(null);
+  const [updatingMissionId, setUpdatingMissionId] = useState<string | null>(
+    null
+  );
+  const missionsStripRef = useRef<HTMLDivElement | null>(null);
   const [dispatchingMissionMsgId, setDispatchingMissionMsgId] = useState<
     string | null
   >(null);
@@ -469,10 +477,28 @@ export function BoardroomTab({ agents, onMissionCreated }: BoardroomTabProps) {
         throw new Error(error?.message || 'Missão criada sem retorno de ID.');
       }
 
+      const finalTechnicalSpec = appendMandatoryClosingProtocol(
+        technicalSpec,
+        insertedMission.id
+      );
+
+      if (finalTechnicalSpec !== technicalSpec) {
+        const { error: specUpdateError } = await supabase
+          .from('missions')
+          .update({ generated_spec: finalTechnicalSpec })
+          .eq('id', insertedMission.id);
+        if (specUpdateError) {
+          console.warn(
+            'Falha ao atualizar generated_spec com ID da missão:',
+            specUpdateError.message
+          );
+        }
+      }
+
       const dispatchedAt = new Date().toISOString();
       const updatedMetadata: AgentMessageMetadata = {
         ...(msg.metadata ?? {}),
-        technical_spec: technicalSpec,
+        technical_spec: finalTechnicalSpec,
         dispatched_mission_id: insertedMission.id,
         dispatched_at: dispatchedAt,
       };
@@ -530,6 +556,87 @@ export function BoardroomTab({ agents, onMissionCreated }: BoardroomTabProps) {
       );
     } finally {
       setDispatchingMissionMsgId(null);
+    }
+  };
+
+  useEffect(() => {
+    if (!activeMissionPopoverId) return;
+    const handlePointerDown = (event: MouseEvent) => {
+      if (
+        missionsStripRef.current &&
+        !missionsStripRef.current.contains(event.target as Node)
+      ) {
+        setActiveMissionPopoverId(null);
+      }
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setActiveMissionPopoverId(null);
+      }
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [activeMissionPopoverId]);
+
+  const handleManualMissionStatus = async (
+    mission: Mission,
+    nextStatus: 'COMPLETED' | 'FAILED'
+  ) => {
+    setUpdatingMissionId(mission.id);
+    setErrorMessage(null);
+    const nowIso = new Date().toISOString();
+    const updatePayload: Record<string, string> = {
+      status: nextStatus,
+      completed_at: nowIso,
+    };
+    if (nextStatus === 'COMPLETED' && !mission.stdout_log) {
+      updatePayload.stdout_log =
+        'Marcada manualmente como Concluída via Boardroom.';
+    }
+    if (nextStatus === 'FAILED' && !mission.error_reason) {
+      updatePayload.error_reason =
+        'Marcada manualmente como Falhou via Boardroom.';
+    }
+
+    try {
+      const { error } = await supabase
+        .from('missions')
+        .update(updatePayload)
+        .eq('id', mission.id);
+
+      if (error) {
+        throw new Error(error.message);
+      }
+
+      setProjectMissions((prev) =>
+        prev.map((item) =>
+          item.id === mission.id
+            ? {
+                ...item,
+                status: nextStatus,
+                completed_at: nowIso,
+                stdout_log: updatePayload.stdout_log ?? item.stdout_log,
+                error_reason: updatePayload.error_reason ?? item.error_reason,
+              }
+            : item
+        )
+      );
+      setStatusFeedback(
+        `Missão ${mission.id.slice(0, 8)} marcada manualmente como ${nextStatus === 'COMPLETED' ? 'Concluída' : 'Falhou'}.`
+      );
+      void loadProjectMissions();
+    } catch (err) {
+      setErrorMessage(
+        err instanceof Error
+          ? err.message
+          : 'Erro ao atualizar status da missão.'
+      );
+    } finally {
+      setUpdatingMissionId(null);
     }
   };
 
@@ -1099,21 +1206,104 @@ export function BoardroomTab({ agents, onMissionCreated }: BoardroomTabProps) {
 
           {/* Barra Inferior de Missões Recentes (shev-bridge.py) */}
           {selectedProjectId && projectMissions.length > 0 && (
-            <div className="boardroom-missions-strip">
+            <div className="boardroom-missions-strip" ref={missionsStripRef}>
               <span className="missions-strip-title">
                 Missions ({resolvedAgentId}):
               </span>
               <div className="missions-strip-items">
                 {projectMissions.slice(0, 5).map((m) => {
                   const meta = getMissionStatusMeta(m);
+                  const isOpen = activeMissionPopoverId === m.id;
+                  const summaryText =
+                    m.status === 'FAILED'
+                      ? m.error_reason ||
+                        m.stderr_log ||
+                        m.stdout_log ||
+                        'Sem detalhes de erro registrados.'
+                      : m.stdout_log ||
+                        m.error_reason ||
+                        'Sem resumo registrado.';
+                  const missionTitleLine =
+                    m.raw_idea.split('\n')[0]?.trim().slice(0, 110) || m.id;
+                  const isUpdating = updatingMissionId === m.id;
+
                   return (
-                    <span
-                      key={m.id}
-                      className={`mission-pill ${meta.className}`}
-                      title={m.raw_idea.slice(0, 140)}
-                    >
-                      {meta.label} • {formatDateTime(m.created_at)}
-                    </span>
+                    <div key={m.id} className="mission-pill-wrapper">
+                      <button
+                        type="button"
+                        className={`mission-pill mission-pill-btn ${meta.className}${isOpen ? ' is-open' : ''}`}
+                        title={m.raw_idea.slice(0, 140)}
+                        onClick={() =>
+                          setActiveMissionPopoverId((prev) =>
+                            prev === m.id ? null : m.id
+                          )
+                        }
+                      >
+                        {meta.label} • {formatDateTime(m.created_at)}
+                      </button>
+
+                      {isOpen && (
+                        <div className="mission-popover" role="dialog">
+                          <div className="mission-popover-header">
+                            <span className={`mission-pill ${meta.className}`}>
+                              {meta.label}
+                            </span>
+                            <span className="mission-popover-id" title={m.id}>
+                              {m.id.slice(0, 8)} • {formatDateTime(m.created_at)}
+                            </span>
+                            <button
+                              type="button"
+                              className="btn btn-sm btn-ghost mission-popover-close"
+                              onClick={() => setActiveMissionPopoverId(null)}
+                              aria-label="Fechar detalhes da missão"
+                            >
+                              <X size={13} />
+                            </button>
+                          </div>
+
+                          <div className="mission-popover-title">
+                            {missionTitleLine}
+                          </div>
+
+                          <div className="mission-popover-summary">
+                            {summaryText}
+                          </div>
+
+                          <div className="mission-popover-actions">
+                            <button
+                              type="button"
+                              className="btn btn-sm mission-action-success"
+                              disabled={isUpdating || m.status === 'COMPLETED'}
+                              onClick={() =>
+                                void handleManualMissionStatus(m, 'COMPLETED')
+                              }
+                            >
+                              {isUpdating ? (
+                                <Loader2 size={12} className="spin" />
+                              ) : (
+                                <Check size={12} />
+                              )}
+                              Concluída
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-sm mission-action-error"
+                              disabled={isUpdating || m.status === 'FAILED'}
+                              onClick={() =>
+                                void handleManualMissionStatus(m, 'FAILED')
+                              }
+                            >
+                              {isUpdating ? (
+                                <Loader2 size={12} className="spin" />
+                              ) : (
+                                <AlertCircle size={12} />
+                              )}
+                              Falhou
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
                   );
                 })}
               </div>

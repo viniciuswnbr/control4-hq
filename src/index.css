@@ -2061,24 +2061,119 @@ header {
   border: 1px solid var(--border-light);
 }
 
+.mission-pill-wrapper {
+  position: relative;
+  display: inline-flex;
+}
+
+.mission-pill-btn {
+  background: transparent;
+  cursor: pointer;
+  transition: transform 0.15s ease, filter 0.15s ease;
+}
+
+.mission-pill-btn:hover,
+.mission-pill-btn.is-open {
+  filter: brightness(1.18);
+  transform: translateY(-1px);
+}
+
 .mission-pill-success {
   color: #34d399;
-  border-color: rgba(16, 185, 129, 0.4);
+  background: rgba(16, 185, 129, 0.12);
+  border-color: rgba(16, 185, 129, 0.45);
 }
 
 .mission-pill-error {
-  color: #f87171;
-  border-color: rgba(248, 113, 113, 0.4);
+  color: #fca5a5;
+  background: rgba(239, 68, 68, 0.16);
+  border-color: rgba(239, 68, 68, 0.55);
 }
 
 .mission-pill-running {
   color: #60a5fa;
-  border-color: rgba(96, 165, 250, 0.4);
+  background: rgba(59, 130, 246, 0.12);
+  border-color: rgba(96, 165, 250, 0.45);
 }
 
 .mission-pill-pending {
   color: #fbbf24;
-  border-color: rgba(251, 191, 36, 0.4);
+  background: rgba(245, 158, 11, 0.12);
+  border-color: rgba(251, 191, 36, 0.45);
+}
+
+.mission-popover {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: 0;
+  z-index: 40;
+  width: 320px;
+  max-width: min(320px, 85vw);
+  background: var(--bg-panel, #111827);
+  border: 1px solid var(--border-light);
+  border-radius: 10px;
+  padding: 10px 12px;
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.mission-popover-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.mission-popover-id {
+  font-size: 0.68rem;
+  color: var(--text-secondary);
+  margin-left: auto;
+}
+
+.mission-popover-close {
+  padding: 2px 4px;
+}
+
+.mission-popover-title {
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: var(--text-primary);
+  line-height: 1.3;
+  word-break: break-word;
+}
+
+.mission-popover-summary {
+  font-size: 0.72rem;
+  color: var(--text-secondary);
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid var(--border-light);
+  border-radius: 6px;
+  padding: 6px 8px;
+  max-height: 110px;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.mission-popover-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.mission-action-success {
+  flex: 1;
+  color: #34d399;
+  border-color: rgba(16, 185, 129, 0.45);
+  background: rgba(16, 185, 129, 0.12);
+}
+
+.mission-action-error {
+  flex: 1;
+  color: #fca5a5;
+  border-color: rgba(239, 68, 68, 0.5);
+  background: rgba(239, 68, 68, 0.14);
 }
 
 .modal-backdrop {
