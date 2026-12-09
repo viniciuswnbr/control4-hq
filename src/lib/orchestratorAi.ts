@@ -621,6 +621,29 @@ export interface CompileTechnicalSpecInput {
   includeRepoContext: boolean;
 }
 
+export function requiresAntigravityAction(
+  content: string,
+  specialistSlug?: string
+): boolean {
+  const match = content.match(/Ação para o Antigravity[^:]*:\s*(.+)/i);
+  if (match && match[1]) {
+    const value = match[1].replace(/[*`]/g, '').trim().toLowerCase();
+    if (
+      value.startsWith('nenhuma') ||
+      value.startsWith('não') ||
+      value.startsWith('nao') ||
+      value.startsWith('sem ação') ||
+      value.startsWith('sem acao')
+    ) {
+      return false;
+    }
+    if (value.startsWith('sim')) {
+      return true;
+    }
+  }
+  return specialistSlug === 'tech';
+}
+
 export const MANDATORY_CLOSING_PROTOCOL_BLOCK = `---
 ### Protocolo Obrigatório de Encerramento
 Ao finalizar a implementação e validar o build (ou em caso de erro bloqueante), grave na raiz do repositório o arquivo \`.mission-result.json\` com:

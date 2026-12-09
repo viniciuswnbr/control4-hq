@@ -3,8 +3,6 @@ import {
   AlertCircle,
   Bot,
   Check,
-  ChevronDown,
-  ChevronRight,
   Clock,
   Cpu,
   Edit3,
@@ -27,6 +25,7 @@ import {
   compileTechnicalSpecForAntigravity,
   dispatchToOrchestrator,
   loadSpecialists,
+  requiresAntigravityAction,
   saveSpecialistSystemMd,
   sendMessageInThread,
 } from '../lib/orchestratorAi';
@@ -53,6 +52,25 @@ function formatDateTime(isoDate?: string | null): string {
   if (Number.isNaN(date.getTime())) return '--/-- --:--';
   const pad = (n: number) => String(n).padStart(2, '0');
   return `${pad(date.getDate())}/${pad(date.getMonth() + 1)} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+function getSpecialistIcon(slug: string): string {
+  switch (slug) {
+    case 'comercial':
+      return '🤝';
+    case 'financeiro':
+      return '💰';
+    case 'marketing':
+      return '📣';
+    case 'ops':
+      return '⚙️';
+    case 'strategy':
+      return '🧭';
+    case 'tech':
+      return '🛠️';
+    default:
+      return '🤖';
+  }
 }
 
 function getMissionStatusMeta(mission: Mission): {
@@ -96,7 +114,7 @@ export function BoardroomTab({ agents, onMissionCreated }: BoardroomTabProps) {
   // Thread chat input state
   const [followUpInput, setFollowUpInput] = useState('');
   const [sendingFollowUp, setSendingFollowUp] = useState(false);
-  const [summaryExpanded, setSummaryExpanded] = useState(true);
+  const [viewingBatchSummary, setViewingBatchSummary] = useState(false);
 
   // Repomix & Missions compatibility state
   const [projectContext, setProjectContext] = useState<ProjectContext | null>(
@@ -253,6 +271,10 @@ export function BoardroomTab({ agents, onMissionCreated }: BoardroomTabProps) {
   useEffect(() => {
     void loadWorkspaceData();
   }, [loadWorkspaceData]);
+
+  useEffect(() => {
+    setViewingBatchSummary(false);
+  }, [activeThreadId]);
 
   useEffect(() => {
     if (activeThreadId && !messagesByThread[activeThreadId]) {
@@ -1047,160 +1069,222 @@ export function BoardroomTab({ agents, onMissionCreated }: BoardroomTabProps) {
                 )}
               </div>
 
-              {/* Síntese Executiva do Orquestrador + Pílulas Multi-Agente */}
-              {activeThread.consolidated_summary && (
-                <div className="consolidated-summary-card">
-                  <button
-                    type="button"
-                    className="consolidated-summary-toggle"
-                    onClick={() => setSummaryExpanded((prev) => !prev)}
-                  >
-                    <span>
-                      <Sparkles size={14} />
-                      Síntese Executiva do Orquestrador
-                    </span>
-                    {summaryExpanded ? (
-                      <ChevronDown size={15} />
-                    ) : (
-                      <ChevronRight size={15} />
-                    )}
-                  </button>
-
-                  {batchSiblingThreads.length > 1 && (
-                    <div className="batch-siblings-pills">
-                      <span className="batch-label">Lote paralelo:</span>
-                      {batchSiblingThreads.map((sib) => {
-                        const sibSpec = specialistBySlug.get(
-                          sib.specialist_slug
-                        );
-                        return (
-                          <button
-                            key={sib.id}
-                            type="button"
-                            className={`batch-pill ${sib.id === activeThread.id ? 'active' : ''}`}
-                            onClick={() => setActiveThreadId(sib.id)}
-                          >
-                            {sibSpec?.name || sib.specialist_slug}
-                          </button>
-                        );
-                      })}
-                    </div>
+              {/* Pílulas de Navegação Multi-Agente + Resumo Executivo */}
+              {(activeThread.consolidated_summary ||
+                batchSiblingThreads.length > 1) && (
+                <div className="batch-nav-bar">
+                  {activeThread.consolidated_summary && (
+                    <button
+                      type="button"
+                      className={`batch-pill batch-pill-summary ${viewingBatchSummary ? 'active' : ''}`}
+                      onClick={() => setViewingBatchSummary(true)}
+                    >
+                      📋 Resumo Executivo do Lote
+                    </button>
                   )}
-
-                  {summaryExpanded && (
-                    <div className="consolidated-summary-body">
-                      {activeThread.consolidated_summary}
-                    </div>
-                  )}
+                  {batchSiblingThreads.map((sib) => {
+                    const sibSpec = specialistBySlug.get(sib.specialist_slug);
+                    return (
+                      <button
+                        key={sib.id}
+                        type="button"
+                        className={`batch-pill ${!viewingBatchSummary && sib.id === activeThread.id ? 'active' : ''}`}
+                        onClick={() => {
+                          setViewingBatchSummary(false);
+                          setActiveThreadId(sib.id);
+                        }}
+                      >
+                        {getSpecialistIcon(sib.specialist_slug)}{' '}
+                        {sibSpec?.name || sib.specialist_slug}
+                      </button>
+                    );
+                  })}
                 </div>
               )}
 
-              {/* Histórico Isolado */}
-              <div className="thread-messages">
-                {activeMessages.map((msg) => (
-                  <div
-                    key={msg.id}
-                    className={`thread-message thread-message-${msg.role}`}
-                  >
-                    <div className="thread-message-header">
-                      <span className="thread-message-author">
-                        {msg.role === 'user'
-                          ? 'Prompt Direcionado (Orquestrador / Você)'
-                          : activeSpecialist?.name ||
-                            activeThread.specialist_slug}
-                      </span>
-                      <div className="thread-message-meta">
-                        {msg.model_used && (
-                          <span className="model-badge">{msg.model_used}</span>
-                        )}
-                        <span>{formatDateTime(msg.created_at)}</span>
-                      </div>
-                    </div>
-
-                    {msg.role === 'user' && msg.raw_input && (
-                      <details className="raw-input-details">
-                        <summary>Ver solicitação original bruta</summary>
-                        <p>{msg.raw_input}</p>
-                      </details>
-                    )}
-
-                    <div className="thread-message-content">{msg.content}</div>
-
-                    {msg.role === 'assistant' && (
-                      <div className="thread-message-actions">
-                        {dispatchingMissionMsgId === msg.id ? (
-                          <button
-                            type="button"
-                            className="btn btn-sm btn-exec"
-                            disabled
+              {viewingBatchSummary && activeThread.consolidated_summary ? (
+                <div className="consolidated-summary-card">
+                  <div className="consolidated-summary-header">
+                    <Sparkles size={15} />
+                    <span>📋 Resumo Executivo do Lote (Visão Unificada)</span>
+                  </div>
+                  <div className="consolidated-summary-body">
+                    {activeThread.consolidated_summary}
+                  </div>
+                </div>
+              ) : (
+                <>
+                  {/* Histórico Isolado */}
+                  <div className="thread-messages">
+                    {activeMessages.map((msg) => {
+                      if (msg.role === 'user' && msg.raw_input) {
+                        return (
+                          <details
+                            key={msg.id}
+                            className="orchestrator-briefing-details"
                           >
-                            <Loader2 size={13} className="spin" />
-                            Compilando & enviando...
-                          </button>
-                        ) : msg.metadata?.dispatched_at ? (
-                          <>
+                            <summary>
+                              <span>
+                                Ver briefing técnico gerado pelo Orquestrador
+                              </span>
+                              <span className="briefing-meta-time">
+                                {formatDateTime(msg.created_at)}
+                              </span>
+                            </summary>
+                            <div className="orchestrator-briefing-body">
+                              <div className="briefing-section">
+                                <strong>Solicitação original:</strong>
+                                <p>{msg.raw_input}</p>
+                              </div>
+                              <div className="briefing-section">
+                                <strong>Briefing direcionado:</strong>
+                                <p>{msg.content}</p>
+                              </div>
+                            </div>
+                          </details>
+                        );
+                      }
+
+                      const specIcon = getSpecialistIcon(
+                        activeThread.specialist_slug
+                      );
+                      const specName =
+                        activeSpecialist?.name || activeThread.specialist_slug;
+                      const specRole =
+                        activeSpecialist?.role_title || activeThread.title;
+                      const needsIdeAction =
+                        msg.role === 'assistant'
+                          ? requiresAntigravityAction(
+                              msg.content,
+                              activeThread.specialist_slug
+                            )
+                          : false;
+                      const showDirectIdeActions =
+                        msg.role === 'assistant' &&
+                        (dispatchingMissionMsgId === msg.id ||
+                          Boolean(msg.metadata?.dispatched_at) ||
+                          needsIdeAction);
+
+                      const renderIdeActionButtons = () => (
+                        <div className="thread-message-actions">
+                          {dispatchingMissionMsgId === msg.id ? (
                             <button
                               type="button"
-                              className="btn btn-sm btn-dispatched-badge"
+                              className="btn btn-sm btn-exec"
                               disabled
-                              title={
-                                msg.metadata.dispatched_mission_id
-                                  ? `Mission ID: ${msg.metadata.dispatched_mission_id}`
-                                  : undefined
-                              }
                             >
-                              {`✓ Enviado ao Antigravity (${formatDateTime(msg.metadata.dispatched_at)})`}
+                              <Loader2 size={13} className="spin" />
+                              Compilando & enviando...
                             </button>
+                          ) : msg.metadata?.dispatched_at ? (
+                            <>
+                              <button
+                                type="button"
+                                className="btn btn-sm btn-dispatched-badge"
+                                disabled
+                                title={
+                                  msg.metadata.dispatched_mission_id
+                                    ? `Mission ID: ${msg.metadata.dispatched_mission_id}`
+                                    : undefined
+                                }
+                              >
+                                {`✓ Enviado ao Antigravity (${formatDateTime(msg.metadata.dispatched_at)})`}
+                              </button>
+                              <button
+                                type="button"
+                                className="btn-resend-link"
+                                disabled={Boolean(dispatchingMissionMsgId)}
+                                onClick={() => void handleDispatchToIde(msg)}
+                              >
+                                Reenviar
+                              </button>
+                            </>
+                          ) : (
                             <button
                               type="button"
-                              className="btn-resend-link"
+                              className="btn btn-sm btn-exec"
                               disabled={Boolean(dispatchingMissionMsgId)}
                               onClick={() => void handleDispatchToIde(msg)}
                             >
-                              Reenviar
+                              ⚡ Executar no Antigravity
                             </button>
-                          </>
-                        ) : (
-                          <button
-                            type="button"
-                            className="btn btn-sm btn-exec"
-                            disabled={Boolean(dispatchingMissionMsgId)}
-                            onClick={() => void handleDispatchToIde(msg)}
-                          >
-                            ⚡ Executar no Antigravity
-                          </button>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                ))}
-              </div>
+                          )}
+                        </div>
+                      );
 
-              {/* Input Inferior de Conversa Contínua Isolada */}
-              <form
-                className="thread-followup-form"
-                onSubmit={(e) => void handleSendFollowUp(e)}
-              >
-                <input
-                  type="text"
-                  className="thread-followup-input"
-                  value={followUpInput}
-                  onChange={(e) => setFollowUpInput(e.target.value)}
-                  placeholder={`Continuar conversa isolada com ${activeSpecialist?.name || activeThread.specialist_slug}...`}
-                />
-                <button
-                  type="submit"
-                  className="btn btn-ai"
-                  disabled={sendingFollowUp || !followUpInput.trim()}
-                >
-                  {sendingFollowUp ? (
-                    <Loader2 size={15} className="spin" />
-                  ) : (
-                    <MessageSquare size={15} />
-                  )}
-                  Enviar
-                </button>
-              </form>
+                      return (
+                        <div
+                          key={msg.id}
+                          className={`thread-message thread-message-${msg.role}`}
+                        >
+                          <div className="thread-message-header">
+                            {msg.role === 'user' ? (
+                              <span className="thread-message-author">Você</span>
+                            ) : (
+                              <span className="specialist-author-badge">
+                                <span className="specialist-author-icon">
+                                  {specIcon}
+                                </span>
+                                <span>
+                                  {specName} — {specRole}
+                                </span>
+                              </span>
+                            )}
+                            <div className="thread-message-meta">
+                              {msg.model_used && (
+                                <span className="model-badge">
+                                  {msg.model_used}
+                                </span>
+                              )}
+                              <span>{formatDateTime(msg.created_at)}</span>
+                            </div>
+                          </div>
+
+                          <div className="thread-message-content">
+                            {msg.content}
+                          </div>
+
+                          {msg.role === 'assistant' &&
+                            (showDirectIdeActions ? (
+                              renderIdeActionButtons()
+                            ) : (
+                              <details className="tech-actions-details">
+                                <summary>Ações Técnicas</summary>
+                                {renderIdeActionButtons()}
+                              </details>
+                            ))}
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  {/* Input Inferior de Conversa Contínua Isolada */}
+                  <form
+                    className="thread-followup-form"
+                    onSubmit={(e) => void handleSendFollowUp(e)}
+                  >
+                    <input
+                      type="text"
+                      className="thread-followup-input"
+                      value={followUpInput}
+                      onChange={(e) => setFollowUpInput(e.target.value)}
+                      placeholder={`Continuar conversa isolada com ${activeSpecialist?.name || activeThread.specialist_slug}...`}
+                    />
+                    <button
+                      type="submit"
+                      className="btn btn-ai"
+                      disabled={sendingFollowUp || !followUpInput.trim()}
+                    >
+                      {sendingFollowUp ? (
+                        <Loader2 size={15} className="spin" />
+                      ) : (
+                        <MessageSquare size={15} />
+                      )}
+                      Enviar
+                    </button>
+                  </form>
+                </>
+              )}
             </>
           )}
 
