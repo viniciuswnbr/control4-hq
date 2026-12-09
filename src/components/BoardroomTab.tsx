@@ -127,6 +127,96 @@ function extractBoardroomSpecialistFromIdea(rawIdea: string): string | null {
   return match?.[1]?.trim() || null;
 }
 
+const NON_CODE_SPECIALIST_SLUGS = new Set([
+  'comercial',
+  'financeiro',
+  'marketing',
+  'ops',
+  'strategy',
+]);
+
+const CODE_INFRA_SCOPE_REGEX =
+  /\b(código|codigo|arquitetura|infraestrutura|devops|backend|frontend|fullstack|software|engenharia|database|banco de dados|api|deploy|ci\/cd|segurança|security|antigravity|repositório|repositorio|git|typescript|python|react|sql)\b/i;
+
+function isTechOrCodeSpecialist(
+  slug: string,
+  specialist?: Specialist | null
+): boolean {
+  if (slug === 'tech') return true;
+  if (NON_CODE_SPECIALIST_SLUGS.has(slug)) return false;
+  if (specialist?.is_auto_created) {
+    const scopeText = [
+      specialist.role_title,
+      specialist.focus_summary,
+      specialist.system_md,
+    ]
+      .filter(Boolean)
+      .join(' ');
+    return CODE_INFRA_SCOPE_REGEX.test(scopeText);
+  }
+  return false;
+}
+
+const WHATSAPP_CONTEXT_REGEX =
+  /\b(whatsapp|wpp|zap|mensagem|script|abordagem|follow-up|followup|prospecção|prospeccao|cobrança|cobranca|envio|enviar|modelo|texto)\b/i;
+
+function extractWhatsAppBlockquote(content: string): string | null {
+  if (!content) return null;
+  const lines = content.replace(/\r\n/g, '\n').split('\n');
+  const blocks: Array<{ text: string; hasContextHint: boolean }> = [];
+
+  let i = 0;
+  while (i < lines.length) {
+    if (/^\s*>/.test(lines[i])) {
+      const startIdx = i;
+      const quoteLines: string[] = [];
+      while (i < lines.length && /^\s*>/.test(lines[i])) {
+        quoteLines.push(lines[i].replace(/^\s*>\s?/, ''));
+        i++;
+      }
+
+      const cleaned = quoteLines.join('\n').trim();
+      if (!cleaned) continue;
+
+      const isCallout =
+        /^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]/i.test(cleaned) ||
+        /^\*{0,2}(nota|observação|observacao|dica|aviso|atenção|atencao)\s*:/i.test(
+          cleaned
+        );
+      if (isCallout) continue;
+
+      const precedingContext = lines
+        .slice(Math.max(0, startIdx - 4), startIdx)
+        .join(' ');
+      const hasContextHint = WHATSAPP_CONTEXT_REGEX.test(precedingContext);
+
+      blocks.push({ text: cleaned, hasContextHint });
+    } else {
+      i++;
+    }
+  }
+
+  if (blocks.length === 0) return null;
+
+  const hinted = blocks.filter((b) => b.hasContextHint);
+  if (hinted.length > 0) {
+    return hinted.sort((a, b) => b.text.length - a.text.length)[0].text;
+  }
+
+  if (WHATSAPP_CONTEXT_REGEX.test(content)) {
+    return blocks.sort((a, b) => b.text.length - a.text.length)[0].text;
+  }
+
+  const substantive = blocks.filter(
+    (b) => b.text.includes('\n') || b.text.length >= 20
+  );
+  if (substantive.length > 0) {
+    return substantive.sort((a, b) => b.text.length - a.text.length)[0].text;
+  }
+
+  return null;
+}
+
 export function BoardroomTab({ agents, onMissionCreated }: BoardroomTabProps) {
   // View Mode ('workspace' | 'history')
   const [viewMode, setViewMode] = useState<'workspace' | 'history'>('workspace');
@@ -171,6 +261,8 @@ export function BoardroomTab({ agents, onMissionCreated }: BoardroomTabProps) {
   const [dispatchingMissionMsgId, setDispatchingMissionMsgId] = useState<
     string | null
   >(null);
+  const [copiedButtonKey, setCopiedButtonKey] = useState<string | null>(null);
+  const copyTimeoutRef = useRef<number | null>(null);
 
   // Feedback
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -598,11 +690,13 @@ export function BoardroomTab({ agents, onMissionCreated }: BoardroomTabProps) {
     decision: DecisionCardData
   ) => {
     if (!activeThread || dispatchingMissionMsgId) return;
+    const spec = specialistBySlug.get(activeThread.specialist_slug);
+    if (!isTechOrCodeSpecialist(activeThread.specialist_slug, spec)) return;
+
     const targetProjId = activeThread.project_id || selectedProjectId || 'ct4';
     const targetProj =
       BOARDROOM_PROJECTS.find((p) => p.id === targetProjId) ||
       BOARDROOM_PROJECTS[0];
-    const spec = specialistBySlug.get(activeThread.specialist_slug);
     const specialistName = spec?.name || activeThread.specialist_slug;
 
     setConfirmApprovalModal({
@@ -615,11 +709,52 @@ export function BoardroomTab({ agents, onMissionCreated }: BoardroomTabProps) {
     });
   };
 
+  const handleCopyToClipboard = useCallback(
+    async (key: string, text: string) => {
+      try {
+        if (navigator.clipboard?.writeText) {
+          await navigator.clipboard.writeText(text);
+        } else {
+          const textarea = document.createElement('textarea');
+          textarea.value = text;
+          textarea.style.position = 'fixed';
+          textarea.style.opacity = '0';
+          document.body.appendChild(textarea);
+          textarea.select();
+          document.execCommand('copy');
+          document.body.removeChild(textarea);
+        }
+        setCopiedButtonKey(key);
+        if (copyTimeoutRef.current !== null) {
+          window.clearTimeout(copyTimeoutRef.current);
+        }
+        copyTimeoutRef.current = window.setTimeout(() => {
+          setCopiedButtonKey((prev) => (prev === key ? null : prev));
+        }, 2000);
+      } catch (err) {
+        console.error('Erro ao copiar texto:', err);
+      }
+    },
+    []
+  );
+
+  useEffect(() => {
+    return () => {
+      if (copyTimeoutRef.current !== null) {
+        window.clearTimeout(copyTimeoutRef.current);
+      }
+    };
+  }, []);
+
   const handleDispatchToIde = async (
     msg: AgentMessage,
     decision?: DecisionCardData
   ) => {
     if (!activeThread || dispatchingMissionMsgId) return;
+    const specForDispatch = specialistBySlug.get(activeThread.specialist_slug);
+    if (!isTechOrCodeSpecialist(activeThread.specialist_slug, specForDispatch)) {
+      return;
+    }
 
     setDispatchingMissionMsgId(msg.id);
     setErrorMessage(null);
@@ -1512,8 +1647,17 @@ export function BoardroomTab({ agents, onMissionCreated }: BoardroomTabProps) {
                         approvedAt || linkedMissionId
                       );
 
+                      const canDispatchToIde = isTechOrCodeSpecialist(
+                        activeThread.specialist_slug,
+                        activeSpecialist
+                      );
+                      const whatsappMessage =
+                        !canDispatchToIde && msg.role === 'assistant'
+                          ? extractWhatsAppBlockquote(displayContent)
+                          : null;
+
                       const renderDecisionCard = () => {
-                        if (!decision) return null;
+                        if (!canDispatchToIde || !decision) return null;
 
                         if (isDispatched) {
                           const isCompleted =
@@ -1731,7 +1875,51 @@ export function BoardroomTab({ agents, onMissionCreated }: BoardroomTabProps) {
                             {displayContent}
                           </div>
 
-                          {msg.role === 'assistant' && renderDecisionCard()}
+                          {msg.role === 'assistant' &&
+                            (canDispatchToIde ? (
+                              renderDecisionCard()
+                            ) : (
+                              <div className="thread-message-actions">
+                                {whatsappMessage && (
+                                  <button
+                                    type="button"
+                                    className={`btn btn-sm btn-copy-whatsapp${
+                                      copiedButtonKey === `${msg.id}:whatsapp`
+                                        ? ' is-copied'
+                                        : ''
+                                    }`}
+                                    onClick={() =>
+                                      void handleCopyToClipboard(
+                                        `${msg.id}:whatsapp`,
+                                        whatsappMessage
+                                      )
+                                    }
+                                  >
+                                    {copiedButtonKey === `${msg.id}:whatsapp`
+                                      ? '✓ Copiado!'
+                                      : '💬 Copiar Mensagem WhatsApp'}
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  className={`btn btn-sm btn-ghost btn-copy-text${
+                                    copiedButtonKey === `${msg.id}:text`
+                                      ? ' is-copied'
+                                      : ''
+                                  }`}
+                                  onClick={() =>
+                                    void handleCopyToClipboard(
+                                      `${msg.id}:text`,
+                                      displayContent
+                                    )
+                                  }
+                                >
+                                  {copiedButtonKey === `${msg.id}:text`
+                                    ? '✓ Copiado!'
+                                    : '📋 Copiar Texto'}
+                                </button>
+                              </div>
+                            ))}
                         </div>
                       );
                     })}
