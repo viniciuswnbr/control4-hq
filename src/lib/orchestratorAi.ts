@@ -621,6 +621,29 @@ export interface CompileTechnicalSpecInput {
   includeRepoContext: boolean;
 }
 
+export const MANDATORY_CLOSING_PROTOCOL_BLOCK = `---
+### Protocolo Obrigatório de Encerramento
+Ao finalizar a implementação e validar o build/funcionamento (ou caso ocorra um erro bloqueante), grave o arquivo \`.mission-result.json\` na raiz do projeto com o formato:
+\`{"mission_id": "<ID_DA_MISSAO>", "status": "COMPLETED" | "FAILED", "summary": "resumo curto do que foi feito ou do erro"}\``;
+
+export function appendMandatoryClosingProtocol(
+  spec: string,
+  missionId = '<ID_DA_MISSAO>'
+): string {
+  const trimmed = spec.trim();
+  if (!trimmed) return trimmed;
+  if (trimmed.includes('.mission-result.json')) {
+    return missionId !== '<ID_DA_MISSAO>'
+      ? trimmed.replace(/<ID_DA_MISSAO>/g, missionId)
+      : trimmed;
+  }
+  const block =
+    missionId !== '<ID_DA_MISSAO>'
+      ? MANDATORY_CLOSING_PROTOCOL_BLOCK.replace(/<ID_DA_MISSAO>/g, missionId)
+      : MANDATORY_CLOSING_PROTOCOL_BLOCK;
+  return `${trimmed}\n\n${block}`;
+}
+
 export async function compileTechnicalSpecForAntigravity(
   input: CompileTechnicalSpecInput
 ): Promise<string> {
@@ -629,7 +652,7 @@ export async function compileTechnicalSpecForAntigravity(
       ? input.targetMessage.metadata.technical_spec.trim()
       : '';
   if (existingSpec) {
-    return existingSpec;
+    return appendMandatoryClosingProtocol(existingSpec);
   }
 
   const globalMd = getGlobalPrompt();
@@ -660,7 +683,7 @@ Sua missão agora NÃO é conversar com o usuário, mas sim traduzir a decisão 
 Regras obrigatórias da Spec:
 1. Seja preciso, técnico e acionável (sem saudações ou preâmbulos).
 2. Liste explicitamente os **Arquivos Alvo** prováveis/reais, **Regras de Banco de Dados / Supabase** (incluindo \`DISABLE ROW LEVEL SECURITY\` e \`GRANT ALL ... TO anon, authenticated, service_role\` se houver nova tabela), **Fluxo Esperado / Requisitos Técnicos** e **Critérios de Aceite & Verificação** (build, testes, commit).
-3. Ao final, inclua instrução para o agente marcar \`[CONCLUÍDO]\` na primeira linha do arquivo de spec ao terminar.`;
+3. Ao final, inclua o Protocolo Obrigatório de Encerramento orientando o agente a gravar \`.mission-result.json\` na raiz do projeto ao concluir ou falhar.`;
 
   const userPrompt = `PROJETO ALVO: ${input.targetProjectLabel} (${input.thread.project_id || 'geral'})
 ESPECIALISTA RESPONSÁVEL: ${input.specialistName} (${input.thread.specialist_slug})
@@ -685,5 +708,5 @@ Compile agora a **Especificação Técnica Completa** em Markdown pronta para ex
     temperature: 0.2,
   });
 
-  return text;
+  return appendMandatoryClosingProtocol(text);
 }
