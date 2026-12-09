@@ -24,7 +24,7 @@ export type MissionStatus =
   | 'COMPLETED'
   | 'FAILED';
 
-export type TaskType = 'FEATURE' | 'BUGFIX' | 'REFACTOR' | 'BOT';
+export type TaskType = 'FEATURE' | 'BUGFIX' | 'REFACTOR' | 'BOT' | 'AUTO_EXEC';
 
 export interface Mission {
   id: string;
@@ -135,6 +135,7 @@ export interface AgentThread {
 }
 
 export interface AgentMessageMetadata {
+  technical_spec?: string;
   dispatched_mission_id?: string;
   dispatched_at?: string;
   [key: string]: unknown;

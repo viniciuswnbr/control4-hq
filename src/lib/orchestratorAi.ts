@@ -611,3 +611,79 @@ export async function sendMessageInThread(
     assistantMsg: assistantMsgData as AgentMessage,
   };
 }
+
+export interface CompileTechnicalSpecInput {
+  thread: AgentThread;
+  specialistName: string;
+  targetProjectLabel: string;
+  targetMessage: AgentMessage;
+  threadMessages: AgentMessage[];
+  includeRepoContext: boolean;
+}
+
+export async function compileTechnicalSpecForAntigravity(
+  input: CompileTechnicalSpecInput
+): Promise<string> {
+  const existingSpec =
+    typeof input.targetMessage.metadata?.technical_spec === 'string'
+      ? input.targetMessage.metadata.technical_spec.trim()
+      : '';
+  if (existingSpec) {
+    return existingSpec;
+  }
+
+  const globalMd = getGlobalPrompt();
+  const repoSummary =
+    input.includeRepoContext && input.thread.project_id
+      ? await fetchRepoSummary(input.thread.project_id)
+      : null;
+
+  const repoBlock = repoSummary
+    ? `\n\nCONTEXTO REAL DO REPOSITÓRIO (${input.thread.project_id} via Repomix):\n${repoSummary}\n\nINSTRUÇÃO DE GROUNDING: Cite apenas arquivos, tabelas e símbolos reais presentes no repositório acima.`
+    : '';
+
+  const conversationContext = input.threadMessages
+    .map((m) => {
+      const roleLabel = m.role === 'user' ? 'USUÁRIO / ORQUESTRADOR' : `ESPECIALISTA (${input.specialistName})`;
+      const rawNote = m.raw_input ? `[Pedido original]: ${m.raw_input}\n` : '';
+      return `### ${roleLabel}\n${rawNote}${m.content}`;
+    })
+    .join('\n\n---\n\n');
+
+  const systemInstruction = `${globalMd}
+
+---
+
+Você é o **Arquiteto Compilador de Especificações Técnicas** do Control 4 HQ.
+Sua missão agora NÃO é conversar com o usuário, mas sim traduzir a decisão executiva aprovada no Boardroom em uma **Especificação Técnica Completa** em Markdown para ser executada diretamente pelo agente autônomo na Antigravity IDE.
+
+Regras obrigatórias da Spec:
+1. Seja preciso, técnico e acionável (sem saudações ou preâmbulos).
+2. Liste explicitamente os **Arquivos Alvo** prováveis/reais, **Regras de Banco de Dados / Supabase** (incluindo \`DISABLE ROW LEVEL SECURITY\` e \`GRANT ALL ... TO anon, authenticated, service_role\` se houver nova tabela), **Fluxo Esperado / Requisitos Técnicos** e **Critérios de Aceite & Verificação** (build, testes, commit).
+3. Ao final, inclua instrução para o agente marcar \`[CONCLUÍDO]\` na primeira linha do arquivo de spec ao terminar.`;
+
+  const userPrompt = `PROJETO ALVO: ${input.targetProjectLabel} (${input.thread.project_id || 'geral'})
+ESPECIALISTA RESPONSÁVEL: ${input.specialistName} (${input.thread.specialist_slug})
+TÍTULO DA JANELA: ${input.thread.title}${repoBlock}
+
+${
+  input.thread.consolidated_summary
+    ? `SÍNTESE EXECUTIVA DO ORQUESTRADOR:\n${input.thread.consolidated_summary}\n\n`
+    : ''
+}HISTÓRICO DA DISCUSSÃO EXECUTIVA:
+${conversationContext}
+
+MENSAGEM APROVADA PARA EXECUÇÃO:
+${input.targetMessage.content}
+
+Compile agora a **Especificação Técnica Completa** em Markdown pronta para execução na Antigravity IDE.`;
+
+  const { text } = await callGeminiWithTier({
+    tier: 'orchestrator',
+    systemInstruction,
+    contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
+    temperature: 0.2,
+  });
+
+  return text;
+}

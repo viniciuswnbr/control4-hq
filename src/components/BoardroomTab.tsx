@@ -13,7 +13,6 @@ import {
   Loader2,
   MessageSquare,
   RefreshCw,
-  Rocket,
   Save,
   Send,
   Settings,
@@ -24,6 +23,7 @@ import {
 import { BOARDROOM_PROJECTS } from '../data/departments';
 import { getModelChains, updateModelChains } from '../lib/modelRegistry';
 import {
+  compileTechnicalSpecForAntigravity,
   dispatchToOrchestrator,
   loadSpecialists,
   saveSpecialistSystemMd,
@@ -417,7 +417,7 @@ export function BoardroomTab({ agents, onMissionCreated }: BoardroomTabProps) {
     if (
       msg.metadata?.dispatched_at &&
       !window.confirm(
-        'Esta especificação já foi enviada para a IDE. Deseja criar uma nova missão duplicada?'
+        'Esta especificação já foi enviada ao Antigravity. Deseja reenviar e criar uma nova missão?'
       )
     ) {
       return;
@@ -433,28 +433,33 @@ export function BoardroomTab({ agents, onMissionCreated }: BoardroomTabProps) {
         BOARDROOM_PROJECTS.find((p) => p.id === targetProjId) ||
         BOARDROOM_PROJECTS[0];
       const spec = specialistBySlug.get(activeThread.specialist_slug);
+      const specialistName = spec?.name || activeThread.specialist_slug;
 
-      const finalSpec = [
-        `# Diretriz Multi-Agente — ${targetProj.label}`,
-        `**Especialista:** ${spec?.name || activeThread.specialist_slug}`,
-        `**Janela:** ${activeThread.title}`,
-        activeThread.consolidated_summary
-          ? `\n## Síntese Executiva do Orquestrador\n${activeThread.consolidated_summary}`
-          : '',
-        `\n## Entrega Técnica (${spec?.name || activeThread.specialist_slug})\n${msg.content}`,
-      ]
-        .filter(Boolean)
-        .join('\n');
+      const existingTechnicalSpec =
+        typeof msg.metadata?.technical_spec === 'string'
+          ? msg.metadata.technical_spec.trim()
+          : '';
 
-      const missionTitle = `[Boardroom • ${spec?.name || activeThread.specialist_slug}] ${activeThread.title.slice(0, 100)}`;
+      const technicalSpec =
+        existingTechnicalSpec ||
+        (await compileTechnicalSpecForAntigravity({
+          thread: activeThread,
+          specialistName,
+          targetProjectLabel: targetProj.label,
+          targetMessage: msg,
+          threadMessages: activeMessages,
+          includeRepoContext,
+        }));
+
+      const missionTitle = `[Boardroom • ${specialistName}] ${activeThread.title.slice(0, 100)}`;
 
       const { data: insertedMission, error } = await supabase
         .from('missions')
         .insert({
           agent_id: targetProj.agentId,
-          task_type: 'FEATURE',
-          raw_idea: `${missionTitle}\n\n${finalSpec}`,
-          generated_spec: finalSpec,
+          task_type: 'AUTO_EXEC',
+          raw_idea: `${missionTitle}\n\n${msg.content}`,
+          generated_spec: technicalSpec,
           status: 'PENDING',
         })
         .select('id')
@@ -467,6 +472,7 @@ export function BoardroomTab({ agents, onMissionCreated }: BoardroomTabProps) {
       const dispatchedAt = new Date().toISOString();
       const updatedMetadata: AgentMessageMetadata = {
         ...(msg.metadata ?? {}),
+        technical_spec: technicalSpec,
         dispatched_mission_id: insertedMission.id,
         dispatched_at: dispatchedAt,
       };
@@ -514,13 +520,13 @@ export function BoardroomTab({ agents, onMissionCreated }: BoardroomTabProps) {
       }
 
       setStatusFeedback(
-        `Missão despachada para IDE (${targetProj.agentId}) via missions/shev-bridge.py.`
+        `Spec técnica compilada e enviada ao Antigravity (${targetProj.agentId}) via shev-bridge.py.`
       );
     } catch (err) {
       setErrorMessage(
         err instanceof Error
-          ? `Falha ao despachar para IDE: ${err.message}`
-          : 'Falha ao despachar para IDE.'
+          ? `Falha ao enviar para o Antigravity: ${err.message}`
+          : 'Falha ao enviar para o Antigravity.'
       );
     } finally {
       setDispatchingMissionMsgId(null);
@@ -1022,7 +1028,7 @@ export function BoardroomTab({ agents, onMissionCreated }: BoardroomTabProps) {
                             disabled
                           >
                             <Loader2 size={13} className="spin" />
-                            Despachando...
+                            Compilando & enviando...
                           </button>
                         ) : msg.metadata?.dispatched_at ? (
                           <>
@@ -1036,7 +1042,7 @@ export function BoardroomTab({ agents, onMissionCreated }: BoardroomTabProps) {
                                   : undefined
                               }
                             >
-                              {`✓ Despachado para IDE (${formatDateTime(msg.metadata.dispatched_at)})`}
+                              {`✓ Enviado ao Antigravity (${formatDateTime(msg.metadata.dispatched_at)})`}
                             </button>
                             <button
                               type="button"
@@ -1054,8 +1060,7 @@ export function BoardroomTab({ agents, onMissionCreated }: BoardroomTabProps) {
                             disabled={Boolean(dispatchingMissionMsgId)}
                             onClick={() => void handleDispatchToIde(msg)}
                           >
-                            <Rocket size={13} />
-                            Despachar para IDE (missions)
+                            ⚡ Executar no Antigravity
                           </button>
                         )}
                       </div>
