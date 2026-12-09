@@ -33,6 +33,7 @@ import { supabase } from '../lib/supabase';
 import type {
   Agent,
   AgentMessage,
+  AgentMessageMetadata,
   AgentThread,
   Mission,
   ModelChainsConfig,
@@ -412,6 +413,16 @@ export function BoardroomTab({ agents, onMissionCreated }: BoardroomTabProps) {
 
   const handleDispatchToIde = async (msg: AgentMessage) => {
     if (!activeThread || dispatchingMissionMsgId) return;
+
+    if (
+      msg.metadata?.dispatched_at &&
+      !window.confirm(
+        'Esta especificação já foi enviada para a IDE. Deseja criar uma nova missão duplicada?'
+      )
+    ) {
+      return;
+    }
+
     setDispatchingMissionMsgId(msg.id);
     setErrorMessage(null);
     setStatusFeedback(null);
@@ -437,23 +448,74 @@ export function BoardroomTab({ agents, onMissionCreated }: BoardroomTabProps) {
 
       const missionTitle = `[Boardroom • ${spec?.name || activeThread.specialist_slug}] ${activeThread.title.slice(0, 100)}`;
 
-      const { error } = await supabase.from('missions').insert({
-        agent_id: targetProj.agentId,
-        task_type: 'FEATURE',
-        raw_idea: `${missionTitle}\n\n${finalSpec}`,
-        generated_spec: finalSpec,
-        status: 'PENDING',
-      });
+      const { data: insertedMission, error } = await supabase
+        .from('missions')
+        .insert({
+          agent_id: targetProj.agentId,
+          task_type: 'FEATURE',
+          raw_idea: `${missionTitle}\n\n${finalSpec}`,
+          generated_spec: finalSpec,
+          status: 'PENDING',
+        })
+        .select('id')
+        .single();
 
-      if (error) {
-        throw new Error(error.message);
+      if (error || !insertedMission) {
+        throw new Error(error?.message || 'Missão criada sem retorno de ID.');
+      }
+
+      const dispatchedAt = new Date().toISOString();
+      const updatedMetadata: AgentMessageMetadata = {
+        ...(msg.metadata ?? {}),
+        dispatched_mission_id: insertedMission.id,
+        dispatched_at: dispatchedAt,
+      };
+
+      const [msgUpdateRes, threadUpdateRes] = await Promise.all([
+        supabase
+          .from('hq_agent_messages')
+          .update({ metadata: updatedMetadata })
+          .eq('id', msg.id),
+        supabase
+          .from('hq_agent_threads')
+          .update({ status: 'dispatched' })
+          .eq('id', activeThread.id),
+      ]);
+
+      if (!msgUpdateRes.error) {
+        setMessagesByThread((prev) => ({
+          ...prev,
+          [activeThread.id]: (prev[activeThread.id] || []).map((m) =>
+            m.id === msg.id ? { ...m, metadata: updatedMetadata } : m
+          ),
+        }));
+      }
+
+      if (!threadUpdateRes.error) {
+        setThreads((prev) =>
+          prev.map((t) =>
+            t.id === activeThread.id ? { ...t, status: 'dispatched' } : t
+          )
+        );
+      }
+
+      onMissionCreated?.();
+      void loadProjectMissions();
+
+      if (msgUpdateRes.error) {
+        throw new Error(
+          `Missão criada (${insertedMission.id}), mas falhou ao persistir trava na mensagem: ${msgUpdateRes.error.message}`
+        );
+      }
+      if (threadUpdateRes.error) {
+        throw new Error(
+          `Missão criada (${insertedMission.id}), mas falhou ao atualizar status da thread: ${threadUpdateRes.error.message}`
+        );
       }
 
       setStatusFeedback(
         `Missão despachada para IDE (${targetProj.agentId}) via missions/shev-bridge.py.`
       );
-      onMissionCreated?.();
-      void loadProjectMissions();
     } catch (err) {
       setErrorMessage(
         err instanceof Error
@@ -953,24 +1015,49 @@ export function BoardroomTab({ agents, onMissionCreated }: BoardroomTabProps) {
 
                     {msg.role === 'assistant' && (
                       <div className="thread-message-actions">
-                        <button
-                          type="button"
-                          className="btn btn-sm btn-exec"
-                          disabled={dispatchingMissionMsgId === msg.id}
-                          onClick={() => void handleDispatchToIde(msg)}
-                        >
-                          {dispatchingMissionMsgId === msg.id ? (
-                            <>
-                              <Loader2 size={13} className="spin" />
-                              Despachando...
-                            </>
-                          ) : (
-                            <>
-                              <Rocket size={13} />
-                              Despachar para IDE (missions)
-                            </>
-                          )}
-                        </button>
+                        {dispatchingMissionMsgId === msg.id ? (
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-exec"
+                            disabled
+                          >
+                            <Loader2 size={13} className="spin" />
+                            Despachando...
+                          </button>
+                        ) : msg.metadata?.dispatched_at ? (
+                          <>
+                            <button
+                              type="button"
+                              className="btn btn-sm btn-dispatched-badge"
+                              disabled
+                              title={
+                                msg.metadata.dispatched_mission_id
+                                  ? `Mission ID: ${msg.metadata.dispatched_mission_id}`
+                                  : undefined
+                              }
+                            >
+                              {`✓ Despachado para IDE (${formatDateTime(msg.metadata.dispatched_at)})`}
+                            </button>
+                            <button
+                              type="button"
+                              className="btn-resend-link"
+                              disabled={Boolean(dispatchingMissionMsgId)}
+                              onClick={() => void handleDispatchToIde(msg)}
+                            >
+                              Reenviar
+                            </button>
+                          </>
+                        ) : (
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-exec"
+                            disabled={Boolean(dispatchingMissionMsgId)}
+                            onClick={() => void handleDispatchToIde(msg)}
+                          >
+                            <Rocket size={13} />
+                            Despachar para IDE (missions)
+                          </button>
+                        )}
                       </div>
                     )}
                   </div>

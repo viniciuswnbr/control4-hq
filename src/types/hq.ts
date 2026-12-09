@@ -127,10 +127,17 @@ export interface AgentThread {
   specialist_slug: string;
   project_id: string | null;
   title: string;
+  status?: string | null;
   parent_batch_id: string | null;
   consolidated_summary: string | null;
   created_at: string;
   updated_at?: string;
+}
+
+export interface AgentMessageMetadata {
+  dispatched_mission_id?: string;
+  dispatched_at?: string;
+  [key: string]: unknown;
 }
 
 export interface AgentMessage {
@@ -140,6 +147,7 @@ export interface AgentMessage {
   raw_input?: string | null;
   content: string;
   model_used?: string | null;
+  metadata?: AgentMessageMetadata | null;
   created_at: string;
 }
 

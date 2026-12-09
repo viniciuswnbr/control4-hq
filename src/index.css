@@ -1985,6 +1985,35 @@ header {
   margin-top: 10px;
   display: flex;
   justify-content: flex-end;
+  align-items: center;
+  gap: 10px;
+}
+
+.btn-dispatched-badge {
+  background: rgba(16, 185, 129, 0.1);
+  color: #6ee7b7;
+  border: 1px solid rgba(16, 185, 129, 0.25);
+  cursor: default;
+  opacity: 0.9;
+}
+
+.btn-resend-link {
+  background: transparent;
+  border: none;
+  padding: 2px 4px;
+  font-size: 0.75rem;
+  color: var(--muted, #94a3b8);
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.btn-resend-link:hover:not(:disabled) {
+  color: var(--text, #f8fafc);
+}
+
+.btn-resend-link:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 
 .thread-followup-form {
