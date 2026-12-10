@@ -25,20 +25,7 @@ CREATE TRIGGER trg_hq_shared_docs_updated_at
   FOR EACH ROW
   EXECUTE FUNCTION public.set_updated_at_hq_shared_docs();
 
--- RLS: Leitura pública (para Muse/Gemini lerem via URL) e escrita via service_role / autenticados
-ALTER TABLE public.hq_shared_docs ENABLE ROW LEVEL SECURITY;
-
-DROP POLICY IF EXISTS "Public read hq_shared_docs" ON public.hq_shared_docs;
-CREATE POLICY "Public read hq_shared_docs"
-  ON public.hq_shared_docs
-  FOR SELECT
-  USING (true);
-
-DROP POLICY IF EXISTS "Authenticated write hq_shared_docs" ON public.hq_shared_docs;
-CREATE POLICY "Authenticated write hq_shared_docs"
-  ON public.hq_shared_docs
-  FOR ALL
-  USING (auth.role() IN ('authenticated', 'service_role'))
-  WITH CHECK (auth.role() IN ('authenticated', 'service_role'));
+-- RLS: Desabilitado conforme regra do projeto (acesso via anon key sem Supabase Auth obrigatório)
+ALTER TABLE public.hq_shared_docs DISABLE ROW LEVEL SECURITY;
 
 GRANT ALL ON TABLE public.hq_shared_docs TO anon, authenticated, service_role;
