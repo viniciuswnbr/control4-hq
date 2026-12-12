@@ -1,10 +1,10 @@
 # ECOSYSTEM_STATE (Espelho Público Sanitizado)
-# Sincronizado em: 2026-12-10 17:53:23-0300 (UTC: 2026-12-10T20:53:23Z)
+# Sincronizado em: 2026-12-12 02:47:38-0300 (UTC: 2026-12-12T05:47:38Z)
 # Fonte: C:\Users\shev\Documents\_orchestrator\ECOSYSTEM_STATE.md
 
 # ECOSYSTEM_STATE.md — Fonte Única de Verdade
 
-> **Última atualização:** 09/12/2026 | **Regra:** Máx. 150 linhas. Manter sempre atualizado ao concluir entregas ou mudanças de regra.
+> **Última atualização:** 12/12/2026 | **Regra:** Máx. 150 linhas. Manter sempre atualizado ao concluir entregas ou mudanças de regra.
 
 ## 1. Infraestrutura & Orquestração
 - **Hardware & Execução:** Windows i5 / 8 GB RAM (`MAX_PLAYWRIGHT_WORKERS=1` local, `3` no GitHub Actions).
@@ -14,7 +14,7 @@
   - Manifesto do ecossistema: `manifest_builder.py` (~1,1s).
   - Máquina de Estados: `CLAIMED` -> `RUNNING` -> `IN_IDE` -> `VALIDATING` -> `COMPLETED` / `FAILED`.
   - Qualidade & Aprendizado: `qa_gate.py` e `lessons_manager.py` (tabela `hq_lessons_learned`).
-  - **Sentinela Diário (06:00 BRT):** `scripts/sentinel_audit.mjs` (Playwright E2E `/testar`→`/ativar` + `/sistema-por-audio` com `data-testid` + Sitemap/SEO/GA4/Clarity deduplicados por URL única + `totalChecks === passedChecks + failedChecks` + rastreio de deploy `deploy-info.json`/`x-vercel-id` em `ct4` e `cotocopositivo` + auto-purga `@sentinela.test`/`Padaria Sentinela` + auto-registro de incidentes em `hq_lessons_learned`), agendado via `.github/workflows/sentinel-daily.yml` (`cron: '0 9 * * *'`), persistindo em `hq_sentinel_runs` (`migrations/008_hq_sentinel_runs.sql`, fallback `logs/sentinel_last_run.json`) com alerta zero-ruído via Resend; `scripts/ping_indexnow.mjs` para notificação IndexNow.
+  - **Sentinela Diário (06:00 BRT):** `scripts/sentinel_audit.mjs` (Playwright E2E `/testar`→`/ativar` + `/sistema-por-audio` com `data-testid` + keep-alive Supabase `hq_shared_docs` + Sitemap/SEO/GA4/Clarity deduplicados por URL única + `totalChecks === passedChecks + failedChecks` + rastreio de deploy `deploy-info.json`/`x-vercel-id` em `ct4` e `cotocopositivo` + auto-purga `@sentinela.test`/`Padaria Sentinela` + auto-registro de incidentes em `hq_lessons_learned`), agendado via `.github/workflows/sentinel-daily.yml` (`cron: '0 9 * * *'`), persistindo em `hq_sentinel_runs` (`migrations/008_hq_sentinel_runs.sql`, fallback `logs/sentinel_last_run.json`) com alerta zero-ruído via Resend; `scripts/ping_indexnow.mjs` para notificação IndexNow.
 
 ## 2. Projetos Ativos & URLs de Produção
 | Projeto / Repo | URL / Caminho | Estado Atual Validado |
@@ -37,6 +37,7 @@
   3. Executar `git add`, `git commit` e `git push origin main` nos repositórios alterados (incluindo `_orchestrator` e `control4-hq`).
   4. Responder apenas com confirmação objetiva de 1 linha (`✅ Sincronizado em origin/main e https://control4-hq.vercel.app/ecosystem-state.txt`), sem solicitar cópia manual de handoff.
 - **Git Automático:** Em repositórios com `.git`, revisar `git status`, fazer `git add`, `git commit` e `git push` (quando houver `remote`), nunca versionando `.env`, tokens ou credenciais.
+- **Supabase CLI v3 (`3.6.0`) & Guardrails Agênticos:** Inspeções remotas exigem `--remote --read-only` com `LIMIT <= 50` (proibido `supabase start` local em Windows 8 GB RAM); `SELECT` de PII proibido em `estamparia_*`, `ct4_app_records` e `ct4_pending_stores` (apenas `COUNT(*)`/catálogo); escrita remota bloqueada (`HostedMutationConsentRequiredError`) sem aprovação explícita do Shev e nunca com `--yes` autônomo; `AGENTS.md` e `.github/copilot-instructions.md` sincronizados.
 - **Protocolo de Entrada de Produto (Cascata Obrigatória):** Sempre que um novo produto ou oferta for criado/alterado, atualizar obrigatoriamente em cascata antes do commit: (1) catálogo (`apps-catalog.js`, `products-registry.js`, `api/_products.js` ou `funnel-config.js`), (2) mapeamento da oferta/preço Hotmart (`api/webhook-ativacao.js`), (3) rewrites no `vercel.json`, (4) `sitemap.xml`, (5) `llms.txt` e `llms-full.txt`, (6) ping IndexNow e (7) `ECOSYSTEM_STATE.md` via `sync_state.py` — nunca exigir comandos manuais do usuário.
 
 ## 4. Backlog Priorizado (Próximos Passos)
