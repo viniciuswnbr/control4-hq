@@ -23,7 +23,11 @@ import {
   X,
 } from 'lucide-react';
 import { BOARDROOM_PROJECTS } from '../data/departments';
-import { getModelChains, updateModelChains } from '../lib/modelRegistry';
+import {
+  getModelChains,
+  rollbackModelChains,
+  updateModelChains,
+} from '../lib/modelRegistry';
 import {
   appendMandatoryClosingProtocol,
   compileTechnicalSpecForAntigravity,
@@ -272,6 +276,7 @@ export function BoardroomTab({ agents, onMissionCreated }: BoardroomTabProps) {
   const [showModelsModal, setShowModelsModal] = useState(false);
   const [orchestratorModelsText, setOrchestratorModelsText] = useState('');
   const [specialistModelsText, setSpecialistModelsText] = useState('');
+  const [workerModelsText, setWorkerModelsText] = useState('');
   const [savingModels, setSavingModels] = useState(false);
 
   // Specialist .md Editor Modal
@@ -998,6 +1003,7 @@ export function BoardroomTab({ agents, onMissionCreated }: BoardroomTabProps) {
     const chains = await getModelChains(true);
     setOrchestratorModelsText(chains.orchestrator.join('\n'));
     setSpecialistModelsText(chains.specialist.join('\n'));
+    setWorkerModelsText(chains.worker.join('\n'));
   };
 
   const handleSaveModelChains = async () => {
@@ -1013,6 +1019,7 @@ export function BoardroomTab({ agents, onMissionCreated }: BoardroomTabProps) {
       const nextChains: ModelChainsConfig = {
         orchestrator: parseList(orchestratorModelsText),
         specialist: parseList(specialistModelsText),
+        worker: parseList(workerModelsText),
       };
 
       await updateModelChains(nextChains);
@@ -1023,6 +1030,26 @@ export function BoardroomTab({ agents, onMissionCreated }: BoardroomTabProps) {
     } catch (err) {
       setErrorMessage(
         err instanceof Error ? err.message : 'Erro ao salvar modelos.'
+      );
+    } finally {
+      setSavingModels(false);
+    }
+  };
+
+  const handleRollbackModelChains = async () => {
+    setSavingModels(true);
+    setErrorMessage(null);
+    try {
+      const restored = await rollbackModelChains(0);
+      setOrchestratorModelsText(restored.orchestrator.join('\n'));
+      setSpecialistModelsText(restored.specialist.join('\n'));
+      setWorkerModelsText(restored.worker.join('\n'));
+      setStatusFeedback(
+        'Configuração anterior de modelos Gemini restaurada via rollback.'
+      );
+    } catch (err) {
+      setErrorMessage(
+        err instanceof Error ? err.message : 'Erro ao restaurar rollback.'
       );
     } finally {
       setSavingModels(false);
@@ -2204,8 +2231,26 @@ export function BoardroomTab({ agents, onMissionCreated }: BoardroomTabProps) {
                 value={specialistModelsText}
                 onChange={(e) => setSpecialistModelsText(e.target.value)}
               />
+
+              <label className="modal-field-label">
+                Chain Worker (Tarefas mecânicas — 1 por linha, fallback para cima):
+              </label>
+              <textarea
+                className="modal-textarea"
+                rows={4}
+                value={workerModelsText}
+                onChange={(e) => setWorkerModelsText(e.target.value)}
+              />
             </div>
             <div className="modal-footer">
+              <button
+                type="button"
+                className="btn btn-ghost"
+                disabled={savingModels}
+                onClick={() => void handleRollbackModelChains()}
+              >
+                Restaurar anterior
+              </button>
               <button
                 type="button"
                 className="btn btn-ghost"

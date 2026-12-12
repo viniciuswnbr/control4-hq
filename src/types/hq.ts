@@ -105,9 +105,36 @@ export interface ProjectContext {
   updated_at: string;
 }
 
+export type ModelTier = 'orchestrator' | 'specialist' | 'worker';
+
+export type MechanicalTaskType =
+  | 'ocr_catalog'
+  | 'triage_suggestions'
+  | 'log_summary';
+
 export interface ModelChainsConfig {
   orchestrator: string[];
   specialist: string[];
+  worker?: string[];
+}
+
+export interface ModelChainsHistoryEntry {
+  timestamp: string;
+  reason: string;
+  chains: ModelChainsConfig;
+}
+
+export interface ModelCallTelemetry {
+  timestamp: string;
+  task_type: string;
+  resolved_tier: ModelTier;
+  model_used: string;
+  attempted_models: string[];
+  fallback_occurred: boolean;
+  latency_ms: number;
+  status: 'success' | 'fallback_success' | 'error';
+  context_pack_version?: string;
+  error_message?: string;
 }
 
 export interface Specialist {

@@ -1,5 +1,6 @@
 import { getBoardroomGeminiKey } from './boardroomAi';
 import { getModelChain } from './modelRegistry';
+import { callGeminiWithRouting } from './modelRouter';
 import { supabase } from './supabase';
 import type {
   AgentMessage,
@@ -15,7 +16,6 @@ const AGENT_MD_FILES = import.meta.glob('/agents/*.md', {
   eager: true,
 }) as Record<string, string>;
 
-const RETRYABLE_STATUS_CODES = new Set([503, 429, 404]);
 
 function getMdFile(filename: string): string {
   const key = Object.keys(AGENT_MD_FILES).find((k) =>
@@ -150,6 +150,7 @@ interface GeminiContentTurn {
 
 async function callGeminiWithTier(params: {
   tier: 'orchestrator' | 'specialist';
+  taskType?: string;
   systemInstruction: string;
   contents: GeminiContentTurn[];
   temperature?: number;
@@ -162,64 +163,18 @@ async function callGeminiWithTier(params: {
     );
   }
 
-  const models = await getModelChain(params.tier);
-  let lastError: Error | null = null;
+  const result = await callGeminiWithRouting({
+    taskType: params.taskType,
+    architectFallbackTier: params.tier,
+    apiKey,
+    systemInstruction: params.systemInstruction,
+    contents: params.contents,
+    temperature: params.temperature,
+    responseMimeType: params.responseMimeType,
+    getChainFn: getModelChain,
+  });
 
-  for (let i = 0; i < models.length; i++) {
-    const model = models[i];
-    const isLast = i === models.length - 1;
-    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
-
-    const generationConfig: Record<string, unknown> = {
-      temperature: params.temperature ?? 0.35,
-      maxOutputTokens: 8192,
-    };
-    if (params.responseMimeType) {
-      generationConfig.responseMimeType = params.responseMimeType;
-    }
-
-    const response = await fetch(endpoint, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        system_instruction: {
-          parts: [{ text: params.systemInstruction }],
-        },
-        contents: params.contents,
-        generationConfig,
-      }),
-    });
-
-    const payload = (await response.json().catch(() => ({}))) as {
-      error?: { message?: string };
-      candidates?: Array<{
-        content?: { parts?: Array<{ text?: string }> };
-      }>;
-    };
-
-    if (!response.ok) {
-      const errMsg =
-        payload?.error?.message || `Erro HTTP ${response.status} (${model}).`;
-      lastError = new Error(errMsg);
-      if (RETRYABLE_STATUS_CODES.has(response.status) && !isLast) {
-        continue;
-      }
-      throw lastError;
-    }
-
-    const text = payload?.candidates?.[0]?.content?.parts
-      ?.map((part) => part.text || '')
-      .join('')
-      .trim();
-
-    if (!text) {
-      throw new Error(`O modelo ${model} retornou resposta vazia.`);
-    }
-
-    return { text, model };
-  }
-
-  throw lastError ?? new Error('Falha ao consultar os modelos Gemini.');
+  return { text: result.text, model: result.model };
 }
 
 async function fetchRepoSummary(projectId: string | null): Promise<string | null> {
@@ -459,6 +414,7 @@ Gere uma **Síntese Executiva Unificada** (máximo 250 palavras, em Markdown lim
 
     const { text: summaryText } = await callGeminiWithTier({
       tier: 'orchestrator',
+      taskType: 'log_summary',
       systemInstruction: consolidationSystem,
       contents: [{ role: 'user', parts: [{ text: consolidationPrompt }] }],
       temperature: 0.25,
