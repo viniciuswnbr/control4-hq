@@ -33,6 +33,35 @@ interface DeviceMetric {
   rage_clicks: number;
 }
 
+interface Ga4FunnelPageMetric {
+  page: string;
+  sessions: number;
+  cta_clicks: number;
+  sessions_with_cta: number;
+  dropoff_rate: number;
+}
+
+interface Ga4DestinationMetric {
+  destination: string;
+  clicks: number;
+}
+
+interface Ga4SitePayload {
+  configured: boolean;
+  missing_config?: boolean;
+  property_id_configured: boolean;
+  service_account_configured: boolean;
+  total_sessions: number;
+  total_cta_clicks: number;
+  sessions_with_cta: number;
+  funnel_dropoff_rate: number;
+  pages: Ga4FunnelPageMetric[];
+  top_destinations: Ga4DestinationMetric[];
+  fetched_at: string | null;
+  cache_hit: boolean;
+  warning: string | null;
+}
+
 interface SiteMetricsPayload {
   site_slug: SiteSlug;
   snapshot_date?: string;
@@ -47,6 +76,7 @@ interface SiteMetricsPayload {
   quick_backs: number;
   top_pages: TopPageMetric[];
   devices: DeviceMetric[];
+  ga4?: Ga4SitePayload;
   token_configured?: boolean;
   history_since?: string | null;
   days_available?: number;
@@ -602,6 +632,184 @@ export function MetricsTab() {
             </div>
           )}
         </div>
+
+        {/* Funil GA4 (cta_click + Desistência de Funil) */}
+        <div
+          style={{
+            borderTop: '1px solid var(--border)',
+            paddingTop: 12,
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 10,
+          }}
+        >
+          <div
+            style={{
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              gap: 8,
+              flexWrap: 'wrap',
+            }}
+          >
+            <h4
+              style={{
+                margin: 0,
+                fontSize: '0.84rem',
+                color: 'var(--muted)',
+                textTransform: 'uppercase',
+                letterSpacing: '0.04em',
+              }}
+            >
+              Funil GA4 (<code>cta_click</code>)
+            </h4>
+            {m.ga4?.configured && (
+              <span style={{ fontSize: '0.72rem', color: 'var(--muted)' }}>
+                {m.ga4.cache_hit ? 'Cache 15m' : 'Ao vivo'} •{' '}
+                {formatDateTimeBr(m.ga4.fetched_at)}
+              </span>
+            )}
+          </div>
+
+          {m.ga4?.warning && (
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 8,
+                background: m.ga4.missing_config ? '#f59e0b1a' : '#3b82f61a',
+                border: `1px solid ${
+                  m.ga4.missing_config ? '#f59e0b44' : '#3b82f644'
+                }`,
+                color: m.ga4.missing_config ? '#fbbf24' : '#93c5fd',
+                borderRadius: 8,
+                padding: '8px 10px',
+                fontSize: '0.78rem',
+              }}
+            >
+              <AlertTriangle size={14} style={{ flexShrink: 0 }} />
+              <span>{m.ga4.warning}</span>
+            </div>
+          )}
+
+          {m.ga4?.configured && !m.ga4.missing_config && (
+            <>
+              <div
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))',
+                  gap: 10,
+                }}
+              >
+                <KpiCard
+                  icon={<MousePointerClick size={14} />}
+                  label="Cliques CTA (GA4)"
+                  value={m.ga4.total_cta_clicks.toLocaleString('pt-BR')}
+                  sub={`${m.ga4.sessions_with_cta.toLocaleString('pt-BR')} sessões com CTA`}
+                />
+                <KpiCard
+                  icon={<LogOut size={14} />}
+                  label="Desistência de Funil"
+                  value={`${m.ga4.funnel_dropoff_rate.toFixed(1)}%`}
+                  sub={`${m.ga4.total_sessions.toLocaleString('pt-BR')} sessões GA4`}
+                  warn={m.ga4.funnel_dropoff_rate >= 85}
+                />
+              </div>
+
+              {m.ga4.pages.length > 0 && (
+                <div style={{ overflowX: 'auto' }}>
+                  <table
+                    style={{
+                      width: '100%',
+                      borderCollapse: 'collapse',
+                      fontSize: '0.78rem',
+                    }}
+                  >
+                    <thead>
+                      <tr
+                        style={{
+                          textAlign: 'left',
+                          color: 'var(--muted)',
+                          borderBottom: '1px solid var(--border)',
+                        }}
+                      >
+                        <th style={{ padding: '5px 4px' }}>Página (GA4)</th>
+                        <th style={{ padding: '5px 4px', textAlign: 'right' }}>
+                          Sessões
+                        </th>
+                        <th style={{ padding: '5px 4px', textAlign: 'right' }}>
+                          CTA
+                        </th>
+                        <th style={{ padding: '5px 4px', textAlign: 'right' }}>
+                          Desistência
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {m.ga4.pages.slice(0, 6).map((gp) => (
+                        <tr
+                          key={`ga4-${gp.page}`}
+                          style={{ borderBottom: '1px solid #1f293766' }}
+                        >
+                          <td
+                            style={{
+                              padding: '5px 4px',
+                              maxWidth: 210,
+                              overflow: 'hidden',
+                              textOverflow: 'ellipsis',
+                              whiteSpace: 'nowrap',
+                            }}
+                            title={gp.page}
+                          >
+                            <code>{gp.page}</code>
+                          </td>
+                          <td style={{ padding: '5px 4px', textAlign: 'right' }}>
+                            {gp.sessions}
+                          </td>
+                          <td style={{ padding: '5px 4px', textAlign: 'right' }}>
+                            <strong>{gp.cta_clicks}</strong>
+                          </td>
+                          <td
+                            style={{
+                              padding: '5px 4px',
+                              textAlign: 'right',
+                              color:
+                                gp.dropoff_rate >= 85
+                                  ? '#fbbf24'
+                                  : 'var(--text)',
+                            }}
+                          >
+                            {gp.dropoff_rate.toFixed(1)}%
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+
+              {m.ga4.top_destinations.length > 0 && (
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                  {m.ga4.top_destinations.map((dest) => (
+                    <span
+                      key={`dest-${dest.destination}`}
+                      style={{
+                        background: 'var(--bg)',
+                        border: '1px solid var(--border)',
+                        borderRadius: 999,
+                        padding: '3px 9px',
+                        fontSize: '0.72rem',
+                        color: 'var(--muted)',
+                      }}
+                    >
+                      <code>{dest.destination}</code>: <strong>{dest.clicks}</strong>
+                    </span>
+                  ))}
+                </div>
+              )}
+            </>
+          )}
+        </div>
       </section>
     );
   };
@@ -732,12 +940,12 @@ export function MetricsTab() {
           lineHeight: 1.5,
         }}
       >
-        <strong>Cliques CTA / Checkout &amp; Desistência de Funil:</strong> os
-        botões principais de ambos os sites disparam o evento GA4{' '}
+        <strong>Cliques CTA / Checkout &amp; Desistência de Funil (GA4 Data API):</strong>{' '}
+        os botões principais de ambos os sites disparam o evento GA4{' '}
         <code>cta_click</code> com os parâmetros <code>site</code>,{' '}
         <code>page</code> e <code>destination</code>. A desistência de funil
-        corresponde às sessões na página sem disparo de <code>cta_click</code>{' '}
-        (integrável via GA4 Data API na Fase 2, mantendo custo zero na Fase 1).
+        calcula automaticamente a porcentagem de sessões GA4 na página sem
+        disparo de <code>cta_click</code> (com cache em memória de 15 minutos).
       </div>
     </div>
   );

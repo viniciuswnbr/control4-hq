@@ -9,6 +9,7 @@ import {
   type SiteSlug,
   type TopPageMetric,
 } from './_clarity.js';
+import { fetchGa4FunnelMetrics } from './_ga4.js';
 
 const SITES: SiteSlug[] = ['control4', 'cotocopositivo'];
 
@@ -244,7 +245,10 @@ export default async function handler(req: any, res: any) {
     const rawPeriod = String(req.query?.period || '3d').trim();
     const period = rawPeriod === '7d' || rawPeriod === '30d' ? rawPeriod : '3d';
 
-    const sitePayloads: Record<string, unknown> = {};
+    const sitePayloads: Record<string, Record<string, unknown>> = {};
+    const ga4Promise = Promise.all(
+      SITES.map((site) => fetchGa4FunnelMetrics(site, period))
+    );
 
     for (const site of SITES) {
       const tokenConfigured = Boolean(getClarityToken(site));
@@ -408,6 +412,13 @@ export default async function handler(req: any, res: any) {
         };
       }
     }
+
+    const ga4Results = await ga4Promise;
+    SITES.forEach((site, idx) => {
+      if (sitePayloads[site]) {
+        sitePayloads[site].ga4 = ga4Results[idx];
+      }
+    });
 
     res.status(200).json({
       ok: true,
