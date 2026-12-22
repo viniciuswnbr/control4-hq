@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useState } from 'react';
-import { BookOpen, Building2, Check, Copy, FolderOpen, LayoutDashboard, Network, Terminal, TrendingUp } from 'lucide-react';
+import { BarChart3, BookOpen, Building2, Check, Copy, FolderOpen, LayoutDashboard, Network, Terminal, TrendingUp } from 'lucide-react';
 import { supabase } from './lib/supabase';
 import { BoardroomTab } from './components/BoardroomTab';
 import { CommandCenterTab, type LaunchFeedback } from './components/CommandCenterTab';
 import { EcosystemMapTab } from './components/EcosystemMapTab';
 import { LivroCotocopositivoTab } from './components/LivroCotocopositivoTab';
+import { MetricsTab } from './components/MetricsTab';
 import { SalesFunnelTab } from './components/SalesFunnelTab';
 import {
   checkBridgeHealth,
@@ -13,13 +14,14 @@ import {
 } from './lib/projectLauncher';
 import type { Agent, ExecutionLog, Mission, MissionStatus, TaskType } from './types/hq';
 
-type ActiveTab = 'command-center' | 'boardroom' | 'ecosystem' | 'livro' | 'sales';
+type ActiveTab = 'command-center' | 'boardroom' | 'ecosystem' | 'livro' | 'sales' | 'metrics';
 
 export function App() {
   const [activeTab, setActiveTab] = useState<ActiveTab>(() => {
     if (window.location.pathname === '/ecossistema') return 'ecosystem';
     if (window.location.pathname === '/livro') return 'livro';
     if (window.location.pathname === '/vendas') return 'sales';
+    if (window.location.pathname === '/metricas') return 'metrics';
     return 'boardroom';
   });
   const [connStatus, setConnStatus] = useState<string>('● Conectando...');
@@ -357,6 +359,17 @@ export function App() {
           <TrendingUp size={16} />
           Vendas &amp; Funil
         </button>
+        <button
+          type="button"
+          className={`nav-tab ${activeTab === 'metrics' ? 'active' : ''}`}
+          onClick={() => {
+            setActiveTab('metrics');
+            window.history.replaceState(null, '', '/metricas');
+          }}
+        >
+          <BarChart3 size={16} />
+          Métricas
+        </button>
       </nav>
 
       {activeTab === 'command-center' ? (
@@ -387,6 +400,8 @@ export function App() {
         <EcosystemMapTab />
       ) : activeTab === 'livro' ? (
         <LivroCotocopositivoTab />
+      ) : activeTab === 'metrics' ? (
+        <MetricsTab />
       ) : (
         <SalesFunnelTab />
       )}
