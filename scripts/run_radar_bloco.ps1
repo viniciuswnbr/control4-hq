@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     Executa o bloco do Radar de Ofertas V2 para um supermercado específico.
 .DESCRIPTION
@@ -13,6 +13,9 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+Write-Host "[Radar V2] Inativado: coletor desligado permanentemente (código histórico preservado)."
+exit 0
+
 $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $RepoDir = Split-Path -Parent $ScriptDir
 $WorkerPath = Join-Path $ScriptDir "radar_worker.py"

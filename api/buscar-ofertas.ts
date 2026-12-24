@@ -281,7 +281,18 @@ async function buscarProduto(prod: ProdutoInput): Promise<ProdutoResult> {
   };
 }
 
-export default async function handler(req: any, res: any) {
+export default async function handler(_req: any, res: any) {
+  res.setHeader('Cache-Control', 'no-store');
+  res.status(410).json({
+    ok: false,
+    status: 410,
+    error: 'gone',
+    message: 'Coletor Radar Ofertas desativado permanentemente.',
+  });
+}
+
+// Código histórico preservado abaixo (inativo):
+export async function _historicalBuscarOfertasHandler(req: any, res: any) {
   if (req.method !== 'POST') {
     res.status(405).json({ error: 'Method not allowed' });
     return;

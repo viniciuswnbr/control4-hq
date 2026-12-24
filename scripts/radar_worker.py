@@ -1085,6 +1085,9 @@ def parse_args():
 
 
 if __name__ == "__main__":
+    print("[Radar V3] Inativado: coletor desligado permanentemente (código histórico preservado).")
+    raise SystemExit(0)
+
     args = parse_args()
     if args.store == "pao_de_acucar":
         args.store = "Pão de Açúcar"

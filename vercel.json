@@ -1,6 +1,14 @@
 {
   "rewrites": [
     {
+      "source": "/radar-ofertas",
+      "destination": "/api/radar-ofertas-gone"
+    },
+    {
+      "source": "/radar-ofertas/:path*",
+      "destination": "/api/radar-ofertas-gone"
+    },
+    {
       "source": "/((?!api/).*)",
       "destination": "/index.html"
     }

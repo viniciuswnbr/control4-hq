@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     Configura ou atualiza as duas tarefas diárias do Radar de Ofertas V3 no Agendador de Tarefas do Windows.
 .DESCRIPTION
@@ -8,6 +8,8 @@
 #>
 
 $ErrorActionPreference = "Stop";
+Write-Host "[Radar V3] Inativado: agendamento desativado permanentemente (código histórico preservado).";
+exit 0;
 
 $PythonExe = "C:\Users\shev\Documents\control4-hq\.venv\Scripts\python.exe";
 $WorkerScript = "C:\Users\shev\Documents\control4-hq\scripts\radar_worker.py";
